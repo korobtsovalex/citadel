@@ -25,7 +25,7 @@ r.push((G._dragonWarned&&G.dragonWarn.length===2?'PASS':'FAIL:warned='+G._dragon
       +'  1 warning 5s ahead (both keeps)');
 r.push((G.dragonWarn.every(w=>G.time<w.until)?'PASS':'FAIL')+'  2 warn windows expire');
 
-/* --- 3. спавн: 2 нейтральных дракона, ~25 тайлов от цитаделей --- */
+/* --- 3. спавн: 2 нейтральных дракона, ~15 тайлов от цитаделей --- */
 clean(); G.dragonTimer=0.01; G._dragonWarned=true;
 simTick(1/30);
 const drs=G.units.filter(u=>u.type==='dragon');
@@ -33,10 +33,10 @@ r.push((drs.length===2&&drs.every(u=>u.owner===2&&u.flying)?'PASS':'FAIL:n='+drs
       +'  3 spawn: 2 neutral flying dragons');
 if(drs.length===2){
   const kOk=drs.every(u=>{ const k=b0(u._prey); const t=pxToTile(u.x,u.y);
-    const d=Math.hypot(t.x-k.tx,t.y-k.ty); return d>=14&&d<=26.5; });
-  r.push((kOk?'PASS':'FAIL')+'  4 spawn 25 tiles (14..26) from own Citadel');
-  const tm=Math.min(25,Math.max(14,Math.hypot(MAP/2-P0_BASE[0],MAP/2-P0_BASE[1])*1.2));
-  r.push((tm===25?'PASS':'FAIL:tm='+tm)+'  5 spawn radius proportional (medium=>25)');
+    const d=Math.hypot(t.x-k.tx,t.y-k.ty); return d>=11&&d<=16.5; });
+  r.push((kOk?'PASS':'FAIL')+'  4 spawn 15 tiles (11..16) from own Citadel');
+  const tm=Math.min(15,Math.max(12,Math.hypot(MAP/2-P0_BASE[0],MAP/2-P0_BASE[1])*1.2));
+  r.push((tm===15?'PASS':'FAIL:tm='+tm)+'  5 spawn radius proportional (medium=>15)');
 }
 
 /* --- 6. полёт по прямой сквозь стены и горы --- */
@@ -71,7 +71,10 @@ d1.atkCd=0; unitTick(d1,1/30);
 r.push((k.hp<hpK?'PASS':'FAIL')+'  8 breath damages Citadel (main hit)');
 r.push((ally.hp<hpA?'PASS':'FAIL')+'  9a splash burns victim own stack');
 r.push((foe.hp===hpF?'PASS':'FAIL:foe '+hpF+'->'+foe.hp)+'  9b splash spares other players');
-r.push((d1.anim==='attack'&&d1.frame>=4&&d1.frame<=7?'PASS':'FAIL:anim='+d1.anim+' f='+d1.frame)+'  10 fire-breath frames 4-7');
+r.push((d1.anim==='attack'&&d1.frame>=4&&d1.frame<=5?'PASS':'FAIL:anim='+d1.anim+' f='+d1.frame)+'  10 fire-breath frames 4-5 (last two slides removed)');
+// слайды 6-7 (пепел/дым) не должны появляться нигде в цикле дыхания
+{ let bad=0; for(let i=0;i<200;i++){ d1.animT=i*0.013; const f=frameOf(d1); if(f<4||f>5) bad++; }
+  r.push((bad===0?'PASS':'FAIL:bad='+bad)+'  10c breath cycle never shows frames 6-7'); }
 // цикл дыхания вдвое медленнее: смена кадра каждые 0.25с (animT*4; было *8)
 { d1.animT=0; const fA=frameOf(d1); d1.animT=0.24; const fB=frameOf(d1); d1.animT=0.26; const fC=frameOf(d1);
   r.push((fA===fB&&fC!==fA?'PASS':'FAIL:'+fA+','+fB+','+fC)+'  10b breath anim slowed x2 (0.25s/frame)'); }
@@ -166,7 +169,7 @@ const su=summonDragon(0);
 r.push((su&&su.type==='dragon'&&su.flying&&su.owner===2?'PASS':'FAIL')+'  26 summonDragon makes a flying neutral dragon');
 r.push((G.units.filter(u=>u.type==='dragon').length===n0+1?'PASS':'FAIL:summoned only 1')+'  27 summons exactly one (to MY keep)');
 { const t=pxToTile(su.x,su.y); const dd=Math.hypot(t.x-G.keep0.tx,t.y-G.keep0.ty);
-  r.push((dd>=14&&dd<=26.5?'PASS':'FAIL:d='+dd)+'  28 summoned ~25 tiles from my Citadel'); }
+  r.push((dd>=11&&dd<=16.5?'PASS':'FAIL:d='+dd)+'  28 summoned ~15 tiles from my Citadel'); }
 r.push((su.target===G.keep0?'PASS':'FAIL:t='+(su.target&&su.target.type))+'  29 flies at my Citadel');
 for(let i=0;i<30*20;i++) unitTick(su,1/30);   // долетает и начинает дышать
 r.push((su.target===G.keep0&&su.hp===1350?'PASS':'FAIL')+'  30 dragon survives flight, still targets keep');

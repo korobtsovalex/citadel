@@ -53,11 +53,11 @@ UNIT.cannon = {name:'Ядро', dmg:75, splash:35, as:2.8, range:7, speed:0, arm
 const DRAGON_REWARD={i:150,s:150};
 const DRAGON_AGGRO_CD=4;      // сек — кулдаун смены цели (анти-кайт)
 function dragonSpawnPoint(k){
-  // ~25 тайлов от Цитадели в сторону нейтральной зоны (на маленькой карте — пропорционально),
+  // ~15 тайлов от Цитадели в сторону нейтральной зоны (на маленькой карте — пропорционально),
   // с разбросом ±55°; дракон летает — рельеф места спавна не важен
   const cc={x:MAP/2,y:MAP/2}; const kx=k.tx+0.5, ky=k.ty+0.5;
   const d0=Math.hypot(cc.x-kx,cc.y-ky);
-  const r=Math.min(25, Math.max(14, d0*1.2));
+  const r=Math.min(15, Math.max(12, d0*1.2));
   const base=Math.atan2(cc.y-ky,cc.x-kx);
   for(let a=0;a<24;a++){
     const ang=base+rnd(-0.95,0.95);
@@ -1425,8 +1425,9 @@ function economyTick(dt){
 // Крестьянин «на работе» получает.anim===число (3/4) — машинист машет инструментом.
 function frameOf(u){
   if(u.flying){
-    // дракон: кадры 0-3 полёт, 4-7 огненное дыхание (цикл дыхания вдвое медленнее)
-    if(u.anim==='attack') return 4+(Math.floor(u.animT*4)%4);
+    // дракон: кадры 0-3 полёт, 4-5 огненное дыхание (2 последних слайда листа —
+    // «пепел/дым» — по ТЗ не показываем; цикл дыхания вдвое медленнее)
+    if(u.anim==='attack') return 4+(Math.floor(u.animT*4)%2);
     return Math.floor(u.animT*4)%4;
   }
   if(typeof u.anim==='number') return clamp(u.anim,0,4);
