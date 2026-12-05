@@ -1,0 +1,514 @@
+'use strict';
+/* ================= RENDER: изометрия, туман войны, анимации ================= */
+
+const RENDER = {
+  // GOFF.x = половина ширины ромба карты + запас; для MAP=52: 52*32+102 = 1766
+  canvas:null, ctx:null, ground:null, GOFF:{x:MAP*TW/2+102, y:40},
+  mini:null, mctx:null, miniT:0,
+  unitH:{peasant:34, spearman:46, archer:37, swordsman:46, ram:42, catapult:42, dragon:90},   // лучник −20%
+};
+
+function initRender(){
+  RENDER.canvas=document.getElementById('world');
+  RENDER.ctx=RENDER.canvas.getContext('2d');
+  RENDER.mini=document.getElementById('minimap');
+  RENDER.mctx=RENDER.mini.getContext('2d');
+  resizeCanvas();
+  window.addEventListener('resize', resizeCanvas);
+}
+function resizeCanvas(){
+  const c=RENDER.canvas;
+  c.width=window.innerWidth; c.height=window.innerHeight;
+}
+
+/* ---------- предзапечка земли (тайлы + ресурсы) ---------- */
+function bakeGround(){
+  const W=RENDER.GOFF.x*2, H=MAP*TH+TH+290;   // под размер карты (ROMб + тени)
+  const cv=document.createElement('canvas'); cv.width=W; cv.height=H;
+  const x=cv.getContext('2d');
+  const O=RENDER.GOFF;
+  const grassImg=imgOf('tile_grass'), mudImg=imgOf('tile_mud');
+  const tree=imgOf('source_tree'), stone=imgOf('source_stone'), iron=imgOf('source_iron');
+
+  function diamond(cx,cy){ x.beginPath(); x.moveTo(cx,cy-TH/2); x.lineTo(cx+TW/2,cy); x.lineTo(cx,cy+TH/2); x.lineTo(cx-TW/2,cy); x.closePath(); }
+  // база: сплошной тёмно-зелёный фон + ромбы
+  x.fillStyle='#41682e'; x.fillRect(0,0,W,H);
+  for(let ty=0;ty<MAP;ty++) for(let tx=0;tx<MAP;tx++){
+    const p=tileToPx(tx,ty); const cx=p.x+O.x, cy=p.y+TH/2+O.y;
+    const t=G.map[ty*MAP+tx];
+    diamond(cx,cy);
+    if(t===TERRAIN.FERTILE){ x.fillStyle='#7a6a2c'; x.fill(); }
+    else { x.fillStyle='#55803a'; x.fill(); }
+    const img=t===TERRAIN.FERTILE?mudImg:grassImg;
+    if(img) x.drawImage(img, cx-TW/2-3, cy-TH/2-3, TW+6, TH+6);
+  }
+  // объекты ресурсов, сортировка по глубине
+  const objs=[];
+  for(let ty=0;ty<MAP;ty++) for(let tx=0;tx<MAP;tx++){
+    const t=G.map[ty*MAP+tx];
+    if(t===TERRAIN.FOREST) objs.push([tx,ty,tree,86]);
+    else if(t===TERRAIN.ROCK) objs.push([tx,ty,stone,66]);
+    else if(t===TERRAIN.IRON) objs.push([tx,ty,iron,62]);
+  }
+  objs.sort((a,b)=>(a[0]+a[1])-(b[0]+b[1]));
+  for(const [tx,ty,img,w] of objs){
+    if(!img) continue;
+    const p=tileToPx(tx,ty); const cx=p.x+O.x, cy=p.y+TH/2+O.y;
+    const h=w*img.height/img.width;
+    // лёгкая тень
+    x.fillStyle='rgba(0,0,0,.25)'; x.beginPath(); x.ellipse(cx,cy,w*0.34,w*0.15,0,0,Math.PI*2); x.fill();
+    x.drawImage(img, cx-w/2, cy-h+6, w, h);
+  }
+  RENDER.ground=cv;
+}
+
+/* ---------- главный кадр ---------- */
+function render(){
+  const ctx=RENDER.ctx, cv=RENDER.canvas, cam=Game.cam, O=RENDER.GOFF;
+  // месторождения истощились — перепекаем слой земли (деревья/скалы исчезли)
+  if(G && G._groundDirty){ G._groundDirty=false; bakeGround(); }
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.fillStyle='#141a10'; ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.translate(cv.width/2, cv.height/2);
+  ctx.scale(cam.zoom, cam.zoom);
+  ctx.translate(-cam.x, -cam.y);
+
+  // земля
+  ctx.drawImage(RENDER.ground, -O.x, -O.y);
+
+  // границы карты
+  ctx.strokeStyle='rgba(20,28,14,.9)'; ctx.lineWidth=4;
+  ctx.beginPath();
+  const c00=tileToPx(0,0), c10=tileToPx(MAP,0), c11=tileToPx(MAP,MAP), c01=tileToPx(0,MAP);
+  ctx.moveTo(c00.x,c00.y); ctx.lineTo(c10.x,c10.y); ctx.lineTo(c11.x,c11.y); ctx.lineTo(c01.x,c01.y); ctx.closePath(); ctx.stroke();
+
+  // сущности: здания + юниты, сортировка по экранному Y основания
+  const items=[];
+  const fv=G.players[0].fogVisible, fe=G.players[0].fogExplored;
+  for(const b of G.buildings){
+    const tt=pxToTile(buildingCenter(b).x, buildingCenter(b).y);
+    const vis=fv[(b.ty+ (b.fp>>1))*MAP+(b.tx+(b.fp>>1))];
+    const exp=fe[(b.ty)*MAP+(b.tx)];
+    if(!vis && !exp) continue;
+    items.push({y:buildingBase(b), kind:'b', o:b, vis});   // сортировка по переднему углу — юнит перед зданием рисуется поверх
+  }
+  for(const u of G.units){
+    if(u.garrisonB) continue;   // лучники в башне — невидимы (их «носит» спрайт башни)
+    const t=pxToTile(u.x,u.y); const ti=Math.round(t.y)*MAP+Math.round(t.x);
+    if(u.owner!==0 && !fv[clamp(ti,0,MAP*MAP-1)]) continue;
+    // дракон: логическая точка на земле — тень (сортируется с землёй), сам он — на «воздушном» слое
+    if(u.flying){ items.push({y:u.y, kind:'dshadow', o:u}); continue; }
+    items.push({y:u.y, kind:'u', o:u});
+  }
+  items.sort((a,b)=>a.y-b.y);
+  for(const it of items){
+    if(it.kind==='b') drawBuilding(ctx, it.o, it.vis);
+    else if(it.kind==='dshadow'){
+      ctx.fillStyle='rgba(0,0,0,.32)';
+      ctx.beginPath(); ctx.ellipse(it.o.x,it.o.y,26,11,0,0,Math.PI*2); ctx.fill();
+    }
+    else drawUnit(ctx, it.o);
+  }
+
+  // «Air_Units»: драконы всегда над крышами/стеньями (сортировка Y их не держит)
+  for(const u of G.units){
+    if(!u.flying||u.hp<=0) continue;
+    const t=pxToTile(u.x,u.y); const ti=clamp(Math.round(t.y)*MAP+Math.round(t.x),0,MAP*MAP-1);
+    if(u.owner!==0 && !fv[ti]) continue;
+    drawDragon(ctx,u);
+  }
+
+  // нейтральные цели карты: флаг древней каменоломни + лагерь разбойников
+  for(const r of G.ruins){
+    const ri0=Math.round(r.ty)*MAP+r.tx;
+    if(!fe[ri0] && !fv[ri0]) continue;
+    drawRuinFlag(ctx,r);
+  }
+  if(G.bandits && !G.bandits.cleared){
+    const bi=Math.round(pxToTile(G.bandits.x,G.bandits.y).y)*MAP+Math.round(pxToTile(G.bandits.x,G.bandits.y).x);
+    if(fe[clamp(bi,0,MAP*MAP-1)]||fv[clamp(bi,0,MAP*MAP-1)]) drawBanditCamp(ctx,G.bandits);
+  }
+
+  // снаряды
+  for(const p of G.projs){
+    if(p.arc){
+      // навесной валун катапульты: летит по прямой, масштаб 100%→160%→100%
+      // рисует иллюзию подъёма «к камере» в изометрии
+      const sz=17*p.scale, img=imgOf('kata_bullet');
+      ctx.fillStyle='rgba(0,0,0,.28)';
+      ctx.beginPath(); ctx.ellipse(p.x,p.y,8,3.5,0,0,Math.PI*2); ctx.fill();   // тень на земле
+      if(img) ctx.drawImage(img, p.x-sz/2, p.y-sz/2-sz*0.25, sz, sz*img.height/img.width);
+      else { ctx.fillStyle='#4a4a44'; ctx.beginPath(); ctx.arc(p.x,p.y-sz*0.25,sz/2,0,Math.PI*2); ctx.fill(); }
+      continue;
+    }
+    ctx.fillStyle='#e8d8a8';
+    ctx.strokeStyle='rgba(60,40,10,.8)';
+    ctx.beginPath(); ctx.arc(p.x,p.y,3,0,Math.PI*2); ctx.fill(); ctx.stroke();
+  }
+
+  // призраки постройки
+  if(Game.buildMode && Game.hoverTile){
+    const type=Game.buildMode, def=BUILD[type];
+    const {tx,ty}=Game.hoverTile;
+    const ok=canPlace(0,type,tx,ty) && canAfford(0,def.cost);
+    ctx.globalAlpha=.75;
+    drawBuildingSprite(ctx,type,tx,ty,ok?'rgba(80,255,120,.45)':'rgba(255,70,60,.5)');
+    ctx.globalAlpha=1;
+  }
+
+  // маркеры приказов
+  for(const f of G.floaties){
+    if(f.marker){
+      const a=clamp(f.life/0.9,0,1);
+      ctx.strokeStyle=f.marker==='attack'?`rgba(255,80,60,${a})`:`rgba(120,255,140,${a})`;
+      ctx.lineWidth=2.5;
+      ctx.beginPath(); ctx.arc(f.x,f.y,(1-a)*26+8,0,Math.PI*2); ctx.stroke();
+    }
+  }
+
+  // всплывающий текст
+  ctx.textAlign='center'; ctx.font='bold 13px Segoe UI';
+  for(const f of G.floaties){
+    if(f.marker) continue;
+    const a=clamp(f.life,0,1);
+    ctx.fillStyle=f.color; ctx.globalAlpha=a;
+    const yy=f.y-(1.1-f.life)*26;
+    ctx.strokeStyle='rgba(0,0,0,.7)'; ctx.lineWidth=3; ctx.strokeText(f.text,f.x,yy);
+    ctx.fillText(f.text,f.x,yy);
+    ctx.globalAlpha=1;
+  }
+
+  // туман войны поверх мира
+  drawFog(ctx);
+
+  // экранный слой: рамка выделения
+  ctx.setTransform(1,0,0,1,0,0);
+  if(Game.drag){
+    const d=Game.drag;
+    ctx.strokeStyle='rgba(120,255,150,.95)'; ctx.lineWidth=1.5;
+    ctx.fillStyle='rgba(120,255,150,.12)';
+    ctx.fillRect(d.x0,d.y0,d.x1-d.x0,d.y1-d.y0);
+    ctx.strokeRect(d.x0,d.y0,d.x1-d.x0,d.y1-d.y0);
+  }
+  drawDragonWarnings(ctx);   // стрелки к краю экрана: к вашему замку летит дракон
+  drawMinimap();
+}
+
+/* ---------- туман ---------- */
+function drawFog(ctx){
+  const p=G.players[0];
+  const cam=Game.cam;
+  // видимый диапазон тайлов: прямоугольник экрана в изометрии — это РОМБ в
+  // координатах тайлов, поэтому берём все 4 угла экрана (иначе туман ложится полосой)
+  const hw=(window.innerWidth/2)/cam.zoom + TW, hh=(window.innerHeight/2)/cam.zoom + TH*4;
+  let mnx=Infinity,mxx=-Infinity,mny=Infinity,mxy=-Infinity;
+  const cs=[[cam.x-hw,cam.y-hh],[cam.x+hw,cam.y-hh],[cam.x-hw,cam.y+hh],[cam.x+hw,cam.y+hh]];
+  for(const c of cs){
+    const t=pxToTile(c[0],c[1]);
+    if(t.x<mnx)mnx=t.x; if(t.x>mxx)mxx=t.x;
+    if(t.y<mny)mny=t.y; if(t.y>mxy)mxy=t.y;
+  }
+  const x0=clamp(Math.floor(mnx)-1,0,MAP-1), x1=clamp(Math.ceil(mxx)+1,0,MAP-1);
+  const y0=clamp(Math.floor(mny)-1,0,MAP-1), y1=clamp(Math.ceil(mxy)+1,0,MAP-1);
+  for(let ty=y0;ty<=y1;ty++) for(let tx=x0;tx<=x1;tx++){
+    const i=ty*MAP+tx;
+    if(p.fogVisible[i]) continue;
+    const explored=p.fogExplored[i];
+    const c=tileToPx(tx,ty);
+    ctx.beginPath();
+    ctx.moveTo(c.x,c.y-2); ctx.lineTo(c.x+TW/2+2,c.y+TH/2); ctx.lineTo(c.x,c.y+TH+2); ctx.lineTo(c.x-TW/2-2,c.y+TH/2);
+    ctx.closePath();
+    ctx.fillStyle=explored?'rgba(8,10,14,.5)':'rgba(4,6,9,.96)';
+    ctx.fill();
+  }
+}
+
+/* ---------- здания ---------- */
+function footprintPath(ctx,tx,ty,fp){
+  const T=tileToPx;
+  const a=T(tx,ty), b=T(tx+fp,ty), c=T(tx+fp,ty+fp), d=T(tx,ty+fp);
+  ctx.beginPath();
+  ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.lineTo(c.x,c.y); ctx.lineTo(d.x,d.y); ctx.closePath();
+}
+// нижний (передний) угол ромба фундаментa: точка опоры спрайта и ключ сортировки
+function buildingBase(b){ return tileToPx(b.tx+b.fp, b.ty+b.fp).y; }
+function drawBuildingSprite(ctx,type,tx,ty,tint){
+  const def=BUILD[type];
+  const img=imgOf((Game.wallRot&&def.img2) ? def.img2 : def.img);   // поворот стены на 90°
+  const cc=tileToPx(tx+(def.fp-1)/2, ty+(def.fp-1)/2);
+  const baseX=cc.x, baseY=tileToPx(tx+def.fp,ty+def.fp).y;   // стоим на переднем угле
+  const w=TW*def.fp*(type==='keep'?1.25:(type==='wall'?1.1:(type==='tower'?1.12:(type==='siege'?1.6:(type==='barracks'?1.26:(type==='house'?0.945:(type==='farm'?1.155:1.05)))))));   // хижина −10%, ферма +10%
+  // подсветка клетки
+  footprintPath(ctx,tx,ty,def.fp);
+  ctx.fillStyle=tint; ctx.fill();
+  if(img){
+    const h=w*img.height/img.width;
+    ctx.globalAlpha=0.7;
+    ctx.save();
+    if(def.flip){ ctx.translate(baseX,0); ctx.scale(-1,1); ctx.translate(-baseX,0); }
+    ctx.drawImage(img, baseX-w/2, baseY-h+2, w, h);
+    ctx.restore();
+    ctx.globalAlpha=1;
+  }
+}
+function drawBuilding(ctx,b,vis){
+  const def=BUILD[b.type];
+  // башня: f0 без лучников / f1 с гарнизоном; ворота: закрытые/открытые
+  const img=def.frames ? (b.type==='tower' ? imgOf(towerGarrison(b)>0?'tower2_f1':'tower2_f0')
+                                            : imgOf(b.open?'gate_f1':'gate_f0'))
+                       : imgOf(b.rot&&def.img2 ? def.img2 : def.img);   // поворот стены на 90°
+  const cc=tileToPx(b.tx+(b.fp-1)/2, b.ty+(b.fp-1)/2);
+  const baseX=cc.x, baseY=tileToPx(b.tx+b.fp,b.ty+b.fp).y;   // основание — передний угол фундамента
+  const w=TW*b.fp*(b.type==='keep'?1.25:(b.type==='wall'?1.1:(b.type==='tower'?1.12:(b.type==='siege'?1.6:(b.type==='barracks'?1.26:(b.type==='house'?0.945:(b.type==='farm'?1.155:1.05)))))));   // хижина −10%, ферма +10%
+  ctx.globalAlpha=vis?1:0.55;
+  if(img){
+    const h=w*img.height/img.width;
+    ctx.save();
+    if(def.flip){ ctx.translate(baseX,0); ctx.scale(-1,1); ctx.translate(-baseX,0); }
+    ctx.drawImage(img, baseX-w/2, baseY-h+2, w, h);
+    ctx.restore();
+  }
+  if(!b.built){
+    // леса стройки
+    ctx.strokeStyle='rgba(255,220,120,.9)'; ctx.lineWidth=2;
+    ctx.strokeRect(baseX-w*0.4, baseY-w*0.32, w*0.8, w*0.32);
+    ctx.fillStyle='rgba(0,0,0,.45)'; ctx.fillRect(baseX-w*0.35, baseY-w*0.44, w*0.7, 5);
+    ctx.fillStyle='#ffd77a'; const fr=1-b.buildLeft/BUILD[b.type].time;
+    ctx.fillRect(baseX-w*0.35, baseY-w*0.44, w*0.7*fr, 5);
+  }
+  if(b.hp<b.maxHp){
+    const fr=b.hp/b.maxHp;
+    ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillRect(baseX-w*0.32, baseY-w*(b.type==='keep'?0.86:0.5)-14, w*0.64, 5);
+    ctx.fillStyle=fr>0.5?'#7de07d':fr>0.25?'#ffd35e':'#ff6b5e';
+    ctx.fillRect(baseX-w*0.32, baseY-w*(b.type==='keep'?0.86:0.5)-14, w*0.64*fr, 5);
+  }
+  if(Game.sel.includes(b.id)){
+    ctx.strokeStyle='#7affc0'; ctx.lineWidth=2;
+    footprintPath(ctx,b.tx,b.ty,b.fp);
+    ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+}
+
+/* ---------- юниты (анимация: стоит / идёт / атакует) ---------- */
+/* ---------- тонировка спрайтов (враги — красные) ---------- */
+RENDER.tintCache={};
+function getTintedFrame(cacheKey, img, color){
+  color=color||'rgba(226,66,52,.38)';
+  const ck=cacheKey+'|'+color;
+  if(RENDER.tintCache[ck]) return RENDER.tintCache[ck];
+  const cv=document.createElement('canvas'); cv.width=img.width; cv.height=img.height;
+  const c=cv.getContext('2d');
+  c.drawImage(img,0,0);
+  // по силуэту: source-atop трогает только непрозрачные пиксели,
+  // альфа (контур юнита) сохраняется
+  c.globalCompositeOperation='source-atop';
+  c.fillStyle=color;   /* враги — красный, нейтралы — фиолетовый */
+  c.fillRect(0,0,cv.width,cv.height);
+  RENDER.tintCache[ck]=cv;
+  return cv;
+}
+function drawUnit(ctx,u){
+  const def=UNIT[u.type];
+  const frames=MANIFEST[def.sprite] && MANIFEST[def.sprite].frames;
+  const h=RENDER.unitH[u.type];
+  const sel=Game.sel.includes(u.id);
+  const neutral = u.owner===2;
+  const enemy = u.owner===1;
+  // тень + эллипс выделения
+  if(sel){ ctx.fillStyle=enemy?'rgba(255,120,110,.28)':neutral?'rgba(200,150,255,.28)':'rgba(110,255,170,.28)'; ctx.strokeStyle=enemy?'rgba(255,150,140,.95)':neutral?'rgba(210,170,255,.95)':'rgba(140,255,190,.95)'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.ellipse(u.x,u.y,h*0.42,h*0.18,0,0,Math.PI*2); ctx.fill(); ctx.stroke(); }
+  else { ctx.fillStyle='rgba(0,0,0,.3)'; ctx.beginPath(); ctx.ellipse(u.x,u.y,h*0.36,h*0.14,0,0,Math.PI*2); ctx.fill(); }
+
+  if(frames){
+    const fi=clamp(u.frame|0,0,frames.length-1);
+    const key=frames[fi].file;
+    const srcImg=imgOf(key);
+    // враги — красные, нейтралы (разбойники) — фиолетовые
+    const img=(srcImg && (enemy||neutral)) ? getTintedFrame(key, srcImg, neutral?'rgba(150,96,208,.40)':undefined) : srcImg;
+    if(img){
+      // ЕДИНЫЙ масштаб для всех кадров спрайта: берём из опорного кадра (idle, f0),
+      // иначе высокий кадр «замах молотом» сжимает тело, а низкий «удар» — раздувает
+      // (тело пульсирует при работе/атаке). Поднимаем масштаб по idle, а привязку
+      // делаем по стопам (низ бокса кадра к земле) — оружие просто выходит выше.
+      const refH=(frames[0].h||img.height);
+      const sc=h/refH;
+      const fw=img.width*sc, fh=img.height*sc;
+      const footPad=4;
+      ctx.save();
+      const flip = def.flip ? u.facing>0 : u.facing<0;
+      if(flip){ ctx.translate(u.x,0); ctx.scale(-1,1); ctx.translate(-u.x,0); }
+      ctx.drawImage(img, u.x-fw/2, u.y+footPad-fh, fw, fh);
+      ctx.restore();
+    }
+  }
+  // HP-бар
+  if(u.hp<u.maxHp){
+    const fr=u.hp/u.maxHp, bw=26;
+    ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillRect(u.x-bw/2, u.y-h-8, bw, 4);
+    ctx.fillStyle=u.owner===0?'#7de07d':'#ff6b5e'; ctx.fillRect(u.x-bw/2, u.y-h-8, bw*fr, 4);
+  }
+  // индикатор ноши у крестьянина
+  if(u.carry&&u.carry.amt){ ctx.fillStyle='#ffe9b0'; ctx.beginPath(); ctx.arc(u.x+10,u.y-h-2,3.5,0,Math.PI*2); ctx.fill(); }
+  // маркер роли у бота? нет.
+}
+
+/* ---------- нейтральные цели: флаг каменоломни, лагерь разбойников ---------- */
+/* Дракон: логика/дистанции — по «теневой» точке на земле; спрайт рисуется над
+   тенью (Y −90px) + синусоидальное парение ±6px; сортировка Y его не держит. */
+function drawDragon(ctx,u){
+  const frames=MANIFEST.dragon && MANIFEST.dragon.frames;
+  const h=RENDER.unitH.dragon||90;
+  const bob=Math.sin(G.time*Math.PI)*3;   // парение ±6px, период 2с
+  const dy=u.y-90+bob;
+  if(frames){
+    const fi=clamp(u.frame|0,0,frames.length-1);
+    const srcImg=imgOf(frames[fi].file);
+    const img=srcImg?getTintedFrame(frames[fi].file,srcImg,'rgba(226,66,52,.22)'):null;  // едва заметно теплее
+    if(img){
+      const refH=(frames[0].h||img.height);
+      const sc=h/refH;
+      const fw=img.width*sc, fh=img.height*sc;
+      ctx.save();
+      if(u.facing>0){ ctx.translate(u.x,0); ctx.scale(-1,1); ctx.translate(-u.x,0); }   // спрайт смотрит влево
+      ctx.drawImage(img, u.x-fw/2, dy-fh, fw, fh);
+      ctx.restore();
+    }
+  }
+  if(u.hp<u.maxHp){
+    const fr=u.hp/u.maxHp, bw=44;
+    ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillRect(u.x-bw/2, dy-h-12, bw, 5);
+    ctx.fillStyle='#ff6b5e'; ctx.fillRect(u.x-bw/2, dy-h-12, bw*fr, 5);
+  }
+}
+/* маркеры предупреждения у края экрана: к замку каждого игрока летит дракон */
+function drawDragonWarnings(ctx){
+  if(!G.dragonWarn||!G.dragonWarn.length) return;
+  const cam=Game.cam, cv=RENDER.canvas;
+  const hw=cv.width/2-40, hh=cv.height/2-40;
+  for(const w of G.dragonWarn){
+    if(w.pid!==0) continue;   // игроку — только про ЕГО замок
+    const k=b0(0); if(!k) continue;
+    const c=buildingCenter(k);
+    const sx=(c.x-cam.x)*cam.zoom+cv.width/2, sy=(c.y-cam.y)*cam.zoom+cv.height/2;
+    // стрелка к замку с края экрана
+    let dx=sx-cv.width/2, dy=sy-cv.height/2;
+    const m=Math.max(Math.abs(dx)/hw, Math.abs(dy)/hh);
+    if(m<=1) continue;   // цель на экране — плашка над замком и так есть
+    dx/=m*1; dy/=m*1; dx=dx/m; dy=dy/m;
+    const ex=cv.width/2+dx, ey=cv.height/2+dy;
+    const ang=Math.atan2(dy,dx);
+    ctx.save(); ctx.translate(ex,ey); ctx.rotate(ang);
+    ctx.fillStyle='rgba(255,90,60,.95)';
+    ctx.beginPath(); ctx.moveTo(16,0); ctx.lineTo(-10,-9); ctx.lineTo(-10,9); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle='rgba(255,90,60,.95)'; ctx.font='bold 13px Segoe UI'; ctx.textAlign='center';
+    ctx.fillText('🐉 ДРАКОН!', ex-Math.cos(ang)*26, ey-Math.sin(ang)*26+4);
+  }
+}
+function drawRuinFlag(ctx,r){
+  // основание-руины: серые обломки колонн
+  ctx.fillStyle='rgba(0,0,0,.25)';
+  ctx.beginPath(); ctx.ellipse(r.x,r.y,26,11,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#8d8d84';
+  ctx.fillRect(r.x-20,r.y-14,9,14); ctx.fillRect(r.x+8,r.y-10,9,10);
+  ctx.fillStyle='#a3a39a';
+  ctx.fillRect(r.x-20,r.y-17,9,4);  ctx.fillRect(r.x+8,r.y-13,9,3);
+  ctx.fillRect(r.x-6,r.y-6,12,6);
+  // флагшток + флаг цвета владельца (серый — ничейный), при захвате — анимация удержания
+  ctx.strokeStyle='#5a4324'; ctx.lineWidth=2.5;
+  ctx.beginPath(); ctx.moveTo(r.x,r.y-16); ctx.lineTo(r.x,r.y-58); ctx.stroke();
+  const col=r.owner===null?'#9a9a92':r.owner===0?'#59b7ff':'#ff5949';
+  const wav=Math.sin(G.time*3)*3;
+  ctx.fillStyle=col;
+  ctx.beginPath(); ctx.moveTo(r.x,r.y-58); ctx.lineTo(r.x+26,r.y-52+wav); ctx.lineTo(r.x,r.y-44); ctx.closePath(); ctx.fill();
+  // прогресс захвата — дуга над флагом
+  if(r.holdPid!==null && r.hold>0 && r.owner!==r.holdPid){
+    ctx.strokeStyle=r.holdPid===0?'#7fd4ff':'#ff9d8f'; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.arc(r.x,r.y-66,10,-Math.PI/2,-Math.PI/2+Math.PI*2*clamp(r.hold/RUIN_HOLD,0,1)); ctx.stroke();
+  }
+}
+function drawBanditCamp(ctx,b){
+  ctx.fillStyle='rgba(0,0,0,.22)';
+  ctx.beginPath(); ctx.ellipse(b.x,b.y,52,22,0,0,Math.PI*2); ctx.fill();
+  // палатки
+  for(const [ox,oy,w] of [[-30,-6,26],[24,-2,22],[-2,-20,20]]){
+    ctx.fillStyle='#6b4a2e';
+    ctx.beginPath(); ctx.moveTo(b.x+ox-w/2,b.y+oy); ctx.lineTo(b.x+ox,b.y+oy-w*0.8); ctx.lineTo(b.x+ox+w/2,b.y+oy); ctx.closePath(); ctx.fill();
+    ctx.fillStyle='#3a2716';
+    ctx.beginPath(); ctx.moveTo(b.x+ox-4,b.y+oy); ctx.lineTo(b.x+ox,b.y+oy-w*0.5); ctx.lineTo(b.x+ox+4,b.y+oy); ctx.closePath(); ctx.fill();
+  }
+  // костёр
+  const fl=1+Math.sin(G.time*7)*0.2;
+  ctx.fillStyle='#ff9a3c';
+  ctx.beginPath(); ctx.ellipse(b.x,b.y-6,5*fl,8*fl,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#ffd77a';
+  ctx.beginPath(); ctx.ellipse(b.x,b.y-5,2.5*fl,4.5*fl,0,0,Math.PI*2); ctx.fill();
+}
+/* ---------- миникарта ---------- */
+const MINI_COLORS=['#4e7a35','#7a6a2c','#2f5c22','#8b8b8b','#5d7f9e'];
+function drawMinimap(){
+  const MW=RENDER.mini.width, mc=RENDER.mctx, S=MW/MAP;   // масштаб из фактического размера канваса
+  mc.clearRect(0,0,MW,MW);
+  const p=G.players[0];
+  for(let ty=0;ty<MAP;ty++) for(let tx=0;tx<MAP;tx++){
+    const i=ty*MAP+tx;
+    if(!p.fogExplored[i]){ mc.fillStyle='#05070a'; }
+    else mc.fillStyle=MINI_COLORS[G.map[i]];
+    mc.fillRect(tx*S,ty*S,Math.ceil(S),Math.ceil(S));
+  }
+  for(const b of G.buildings){
+    const i=b.ty*MAP+b.tx;
+    if(!p.fogExplored[i]) continue;
+    mc.fillStyle=b.owner===0?'#59b7ff':'#ff5949';
+    const s=b.fp*Math.ceil(S);
+    mc.fillRect(b.tx*S,b.ty*S,s,s);
+  }
+  for(const u of G.units){
+    if(u.garrisonB) continue;
+    const t=pxToTile(u.x,u.y); const ti=Math.round(t.y)*MAP+Math.round(t.x);
+    if(ti<0||ti>=MAP*MAP) continue;
+    if(u.owner!==0 && !p.fogVisible[ti]) continue;
+    mc.fillStyle=u.owner===0?(u.type==='peasant'?'#cfe8ff':'#3f8cff'):(u.owner===2?'#c79bf2':'#ff8c7a');
+    mc.fillRect(Math.round(t.x*S)-1,Math.round(t.y*S)-1,u.type==='peasant'?2:3,u.type==='peasant'?2:3);
+  }
+  // нейтральные цели: каменоломня и лагерь
+  for(const r of G.ruins){
+    const i=r.ty*MAP+r.tx;
+    if(!p.fogExplored[i]&&!p.fogVisible[i]) continue;
+    mc.fillStyle=r.owner===null?'#d8d8cf':r.owner===0?'#59b7ff':'#ff5949';
+    mc.fillRect(r.tx*S-1,r.ty*S-1,4,4);
+  }
+  if(G.bandits&&!G.bandits.cleared){
+    const bt=pxToTile(G.bandits.x,G.bandits.y), bi=Math.round(bt.y)*MAP+Math.round(bt.x);
+    if(bi>=0&&bi<MAP*MAP&&(p.fogExplored[bi]||p.fogVisible[bi])){ mc.fillStyle='#a05ce0'; mc.fillRect(Math.round(bt.x*S)-2,Math.round(bt.y*S)-2,5,5); }
+  }
+  // предупреждение о драконе, летящем к МОЕМУ замку: метка сквозь туман, пульсирует
+  for(const w of (G.dragonWarn||[])){
+    if(w.pid!==0) continue;
+    const dr=G.units.find(u=>u.flying&&u._prey===0&&u.hp>0);
+    const k=b0(0);
+    if(dr){ const dt2=pxToTile(dr.x,dr.y); const pulse=1.5+Math.sin(G.time*8)*1;
+      mc.fillStyle='rgba(255,90,60,.95)'; mc.fillRect(dt2.x*S-pulse,dt2.y*S-pulse,pulse*2,pulse*2); }
+    else if(k){ mc.fillStyle='rgba(255,90,60,.9)'; mc.fillRect(k.tx*S-2,k.ty*S-2,5,5); }
+  }
+  // рамка камеры
+  const cam=Game.cam;
+  mc.strokeStyle='#fff'; mc.lineWidth=1.5;
+  const viewW=(window.innerWidth/cam.zoom)/ (TW) ; // world px -> tile
+  const tl=pxToTile(cam.x-window.innerWidth/2/cam.zoom, cam.y-window.innerHeight/2/cam.zoom);
+  const br=pxToTile(cam.x+window.innerWidth/2/cam.zoom, cam.y+window.innerHeight/2/cam.zoom);
+  mc.strokeRect(tl.x*S, tl.y*S, (br.x-tl.x)*S, (br.y-tl.y)*S);
+}
+
+/* ---------- координаты мыши ---------- */
+function screenToWorld(mx,my){
+  const cam=Game.cam;
+  return {x:(mx-window.innerWidth/2)/cam.zoom+cam.x, y:(my-window.innerHeight/2)/cam.zoom+cam.y};
+}
+function screenToTile(mx,my){
+  const w=screenToWorld(mx,my);
+  const t=pxToTile(w.x,w.y-TH/2);   // с поправкой на центр ромба
+  return {tx:Math.round(t.x), ty:Math.round(t.y), fx:t.x, fy:t.y};
+}
+function worldMarker(type,x,y){ G.floaties.push({x,y,marker:type,life:0.9}); }

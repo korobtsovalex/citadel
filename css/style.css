@@ -1,0 +1,132 @@
+* { margin:0; padding:0; box-sizing:border-box; user-select:none; -webkit-user-select:none; }
+html,body { width:100%; height:100%; overflow:hidden; background:#101418; font-family:"Segoe UI",Arial,sans-serif; }
+#game { position:relative; width:100%; height:100%; }
+#world { display:block; width:100%; height:100%; cursor:crosshair; }
+
+/* ---------- top bar ---------- */
+#topbar {
+  position:absolute; top:8px; left:50%; transform:translateX(-50%);
+  display:flex; align-items:center; gap:18px;
+  background:linear-gradient(#3a2d1c,#241a0e); border:2px solid #7a5c33; border-radius:10px;
+  padding:6px 18px; color:#f0e2c0; box-shadow:0 4px 14px rgba(0,0,0,.55); z-index:5;
+}
+.res { display:flex; align-items:center; gap:6px; font-size:15px; font-weight:600; min-width:74px; }
+.res img { width:26px; height:26px; object-fit:contain; filter:drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+#matchTimer { font-size:16px; font-weight:700; color:#ffd77a; border-left:1px solid #7a5c33; padding-left:16px; }
+#famineWarn { color:#ff6b5e; font-size:13px; font-weight:700; animation:blink 1s infinite; }
+@keyframes blink { 50% { opacity:.35; } }
+.hidden { display:none !important; }
+
+/* ---------- bottom bar (одна полоса вдоль нижнего края, на свитке UI_score) ---------- */
+#bottombar {
+  position:absolute; bottom:8px; left:8px; right:8px; /* мини-карта уехала вправо-вверх — полоса на всю ширину */
+  display:flex; align-items:center; gap:8px; z-index:5;
+  padding:2px;
+  /* фон-свиток UI_score под панелями. Ширина рамки выбрана ПРОПОРЦИОНАЛЬНО
+     размерам срезов 9-slice (94/118/72/117 × ~0.29), иначе уголки с деревянными
+     валиками и рваными краями сжимаются в плоскую полосу и свиток не читается.
+     fill — центр (сплошной пергамент) закрашивает всю панель, поле не просвечивает;
+     прозрачно только там, где на исходнике был белый фон. */
+  border-style: solid;
+  border-width: 26px 34px 22px 34px;
+  /* ВАЖНО: ключевое слово fill идёт СРАЗУ после срезов 9-slice (до repeat).
+     «… 94 118 72 117 stretch fill» — невалидный синтаксис: вся декларация
+     отбрасывается, border-image становится none и рамка рисуется currentColor
+     (чёрный прямоугольник). fill закрашивает центр свитка — поле не просвечивает;
+     прозрачно только там, где на исходнике был белый фон. ?v= — сброс кеша картинки. */
+  -webkit-border-image: url("../assets/UI_score.png?v=22") 94 118 72 117 fill stretch;
+          border-image: url("../assets/UI_score.png?v=22") 94 118 72 117 fill stretch;
+  overflow-x:auto; overflow-y:hidden; scrollbar-width:none;   /* страховка на узком экране */
+}
+#bottombar::-webkit-scrollbar { display:none; }
+/* внутренние панели — без своей старой деревянной пластины (UI_plate),
+   кнопки лежат прямо на пергаменте свитка */
+#buildTabs, #buildButtons, #contextPanel {
+  display:flex; align-items:center; gap:5px; flex:0 0 auto;
+  min-height:46px; height:auto; padding:4px 6px;
+  border:none; background:transparent; box-shadow:none;
+}
+#contextPanel { margin-left:auto; flex-wrap:nowrap; max-width:360px; justify-content:flex-end; align-items:center; gap:12px; }  /* приказы — к правому краю */
+/* левая колонка — название и сводки; правая — кнопки СТРОГО в 1 колонку */
+#contextPanel .ctxInfo { display:flex; flex-direction:column; align-items:flex-start; gap:3px; flex:0 0 auto; }
+#contextPanel .ctxCol { display:flex; flex-direction:column; align-items:stretch; gap:4px; flex:0 0 auto; max-height:128px; overflow-y:auto; scrollbar-width:none; }
+#contextPanel .ctxCol::-webkit-scrollbar { display:none; }
+#contextPanel .ctxCol .head { margin-right:0; }
+/* кнопки экономики — ровно в 2 ряда (столбцами), чтобы помещались на экране */
+#buildButtons.twoRows {
+  display:grid; grid-template-rows:repeat(2,auto); grid-auto-flow:column;
+  align-content:center; column-gap:6px; row-gap:4px;
+}
+#contextPanel:empty { display:none; }
+.tabBtn, .bBtn, .cBtn {
+  position:relative; white-space:nowrap; color:#f0e2c0;
+  background:linear-gradient(#6b4f2a,#4a3417);
+  border:2px solid #8a6a3a; border-radius:7px; padding:4px 9px;
+  font-size:12px; font-weight:600; line-height:1.1; cursor:pointer;
+  display:inline-flex; align-items:center; gap:6px;
+  transition:transform .06s, filter .1s;
+}
+.tabBtn:hover, .bBtn:hover, .cBtn:hover { filter:brightness(1.2); transform:scale(1.05); }
+.tabBtn:active, .bBtn:active, .cBtn:active { transform:scale(.95); }
+.tabBtn.active { background:linear-gradient(#a8752f,#7a5220); border-color:#ffd77a; color:#fff; }
+.bBtn.disabled, .cBtn.disabled { opacity:.45; cursor:not-allowed; filter:grayscale(.6); }
+.bBtn .cost, .cBtn .cost { display:inline; font-size:10px; font-weight:400; color:#ffe9b0; margin:0; opacity:.9; }
+.bBtn .hot { position:static; display:inline; font-size:9px; color:#ffd77a; }
+.cBtn.danger { background:linear-gradient(#7a2c22,#4a1710); border-color:#a8544a; }
+#contextPanel .head { color:#4a2f12; font-size:12px; font-weight:700; margin-right:2px; white-space:nowrap; text-shadow:0 1px 0 rgba(255,255,255,.4); }
+/* текст на светлом пергаменте свитка — тёмный, с белёсой «обводкой» для читаемости */
+#contextPanel .head span[style] { text-shadow:0 1px 0 rgba(255,255,255,.55); }
+
+/* ---------- minimap ---------- */
+#minimapWrap {
+  position:absolute; top:10px; right:10px; z-index:5;
+  border:3px solid #7a5c33; border-radius:8px; overflow:hidden;
+  box-shadow:0 4px 14px rgba(0,0,0,.6); line-height:0;
+}
+#minimap { background:#101418; cursor:pointer; width:166px; height:166px; display:block; }
+
+/* ---------- selection info ---------- */
+#selInfo {
+  position:absolute; left:10px; bottom:158px; color:#ffe9b0; font-size:12px; z-index:4;
+  background:rgba(20,14,6,.75); border:1px solid #7a5c33; border-radius:8px; padding:5px 10px; max-width:320px;
+}
+
+/* ---------- overlays ---------- */
+.overlay {
+  position:absolute; inset:0; background:rgba(6,8,12,.78); z-index:20;
+  display:flex; align-items:center; justify-content:center;
+}
+.panelBox {
+  background:linear-gradient(#3a2d1c,#221708); border:3px solid #8a6a3a; border-radius:16px;
+  padding:34px 44px; color:#f0e2c0; text-align:center; max-width:560px; box-shadow:0 10px 40px rgba(0,0,0,.8);
+}
+.panelBox h1 { color:#ffd77a; letter-spacing:3px; margin-bottom:8px; text-shadow:0 2px 6px rgba(0,0,0,.7); }
+.panelBox .sub { color:#cbbe9f; margin-bottom:18px; }
+.diffRow { display:flex; gap:10px; justify-content:center; margin-bottom:18px; }
+.diffBtn {
+  background:linear-gradient(#6b4f2a,#4a3417); border:2px solid #8a6a3a; border-radius:8px;
+  color:#f0e2c0; padding:8px 16px; font-size:14px; font-weight:600; cursor:pointer;
+}
+.diffBtn.sel { background:linear-gradient(#a8752f,#7a5220); border-color:#ffd77a; color:#fff; }
+.help { font-size:13px; line-height:1.6; color:#d8c9a0; background:rgba(0,0,0,.25); border-radius:8px; padding:12px 14px; margin-bottom:20px; text-align:left; }
+#startBtn, #restartBtn {
+  background:linear-gradient(#b8892f,#8a5f1c); border:2px solid #ffd77a; border-radius:10px;
+  color:#fff; font-size:18px; font-weight:800; letter-spacing:2px; padding:12px 42px; cursor:pointer;
+  transition:transform .08s, filter .1s;
+}
+#startBtn:hover, #restartBtn:hover { filter:brightness(1.15); transform:scale(1.05); }
+/* выбор размера карты на стартовом экране */
+.sizeRow { display:flex; gap:8px; justify-content:center; align-items:center; margin-bottom:18px; }
+.sizeLbl { color:#cbbe9f; font-size:14px; font-weight:600; margin-right:2px; }
+/* кнопки окна паузы */
+#resumeBtn, #quitBtn {
+  background:linear-gradient(#b8892f,#8a5f1c); border:2px solid #ffd77a; border-radius:10px;
+  color:#fff; font-size:16px; font-weight:800; padding:10px 30px; cursor:pointer;
+  transition:transform .08s, filter .1s;
+}
+#resumeBtn:hover, #quitBtn:hover { filter:brightness(1.15); transform:scale(1.05); }
+#quitBtn { background:linear-gradient(#7a2c22,#4a1710); border-color:#a8544a; }
+#pauseStats { text-align:left; font-size:14px; line-height:1.9; background:rgba(0,0,0,.25); border-radius:8px; padding:12px 18px; margin:14px 0 22px; display:inline-block; color:#f0e2c0; }
+#pauseStats b { color:#ffd77a; }
+#endStats { text-align:left; font-size:14px; line-height:1.9; background:rgba(0,0,0,.25); border-radius:8px; padding:12px 18px; margin:14px 0 22px; display:inline-block; }
+#endStats b { color:#ffd77a; }

@@ -1,0 +1,1392 @@
+'use strict';
+/* ================= SIM: правила по ТЗ ================= */
+
+const BUILD = {
+  keep:    {name:'Цитадель', cat:'none', cost:{}, time:0, hp:2500, fp:2, img:'castle', flip:false, scale:3.4, pop:5, vision:10, armor:5, repCost:{w:125,s:250}},
+  house:   {name:'Хижина', cat:'econ', cost:{w:30}, time:8, hp:200, fp:1, img:'hizhina', flip:false, scale:.68, pop:5, vision:4, armor:5},
+  store:   {name:'Склад/Амбар', cat:'econ', cost:{w:50}, time:10, hp:300, fp:1, img:'ambar', flip:false, scale:.8, vision:4, store:500, armor:5},
+  farm:    {name:'Ферма', cat:'econ', cost:{w:40}, time:10, hp:250, fp:1, img:'farm', flip:false, scale:.8, vision:4, workers:2, res:'f', rate:5, period:5, needT:TERRAIN.FERTILE, armor:5},
+  // Лесопилка/каменоломня/рудник — ПУНКТЫ СДАЧИ: строятся в любом месте,
+  // крестьяне сами рубят лес / добывают руду и приносят сюда. Ёмкости не имеют.
+  sawmill: {name:'Лесопилка', cat:'econ', cost:{w:30}, time:8, hp:250, fp:1, img:'wood_cutter', flip:false, scale:.8, vision:4, dropFor:'w', armor:5},
+  // miner.png — серые каменные блоки = каменоломня; stone_miner.png — вагонетка
+  // с рудой = рудник (спрайты подписаны у поставщика наоборот)
+  quarry:  {name:'Каменоломня', cat:'econ', cost:{w:50,s:10}, time:12, hp:400, fp:1, img:'miner', flip:false, scale:.8, vision:4, dropFor:'s', armor:5},
+  ironsite:{name:'Рудник', cat:'econ', cost:{w:60,s:30}, time:15, hp:400, fp:1, img:'stone_miner', flip:false, scale:.8, vision:4, dropFor:'i', armor:5},
+  barracks:{name:'Казармы', cat:'mil', cost:{w:80,s:40}, time:15, hp:600, fp:1, img:'kazarma', flip:false, scale:.95, vision:5, armor:5},
+  siege:   {name:'Осадный лагерь', cat:'mil', cost:{w:120,s:50,i:30}, time:20, hp:500, fp:1, img:'osadniy', flip:false, scale:1.0, vision:5, armor:5},
+  // img2 — альтернативная ориентация стены (поворот на 90°): wall ↔ wall_90
+  wall:    {name:'Стена', cat:'def', cost:{w:10,s:20}, time:5, hp:500, fp:1, img:'wall', img2:'wall_90', flip:false, scale:.6, vision:4, armor:5},
+  // Ворота: спрайт gate.png из 2 состояний (gate_f0 закрыты, gate_f1 открыты).
+  // Открываются перед своими; врагам проход закрыт — нужно разрушить. HP меньше стены.
+  gate:    {name:'Ворота', cat:'def', cost:{w:20,s:20}, time:6, hp:280, fp:1, img:'gate_f0', frames:true, flip:false, scale:.6, vision:5, armor:4},
+  // Башня: спрайт tower2.png из 2 состояний — без лучников (f0) / с лучниками (f1).
+  // Башня стреляет, только когда в ней гарнизон (до 2 лучников): заводить — ПКМ
+  // лучником по своей башне, выводить — кнопкой в контекстной панели башни.
+  tower:   {name:'Башня', cat:'def', cost:{w:40,s:80}, time:15, hp:800, fp:1, img:'tower2_f0', frames:true, flip:false, scale:.6, vision:9, armor:5, garrisonMax:2},
+};
+
+const UNIT = {
+  peasant:  {name:'Крестьянин', cost:{}, time:0, hp:40, dmg:3, as:.9, range:0, speed:1.9, armor:0, worker:true, sight:6, sprite:'settleman', scale:.05, sel:16},
+  spearman: {name:'Копейщик', cost:{f:20,w:15}, time:6, hp:80, dmg:12, as:1.2, range:0, speed:1.6, armor:2, sight:7, sprite:'spiker', scale:.052, sel:16, bonus:{swordsman:1.5}},
+  archer:   {name:'Лучник', cost:{f:25,w:25}, time:8, hp:60, dmg:10, as:1.5, range:5, speed:1.2, armor:1, sight:8, sprite:'asher', scale:.058, sel:16, bonus:{spearman:1.5}},
+  swordsman:{name:'Мечник', cost:{f:40,i:30}, time:12, hp:180, dmg:25, as:1.4, range:0, speed:.75, armor:6, sight:7, sprite:'swordman', scale:.056, sel:18, rangedResist:.5},
+  ram:      {name:'Таран', cost:{f:50,w:80,i:20}, time:18, hp:350, dmg:80, as:2.5, range:0, speed:.5, armor:3, sight:5, sprite:'taran', scale:.055, sel:26, siegeOnly:true, bonus:{__building:2}},
+  catapult: {name:'Катапульта', cost:{f:60,w:100,i:40}, time:25, hp:200, dmg:65, as:4.0, range:6.4, speed:.5, armor:1, sight:9, sprite:'katalulta', flip:false, scale:.055, sel:26, aoe:1.3, bonus:{__building:1.5}},   // бьёт и по войскам (навес, сплэш) — не только осадная
+  dragon:   {name:'Дракон', cost:{}, time:0, hp:1350, dmg:45, splash:20, as:2.5, range:3, speed:1.2, armor:2, sight:12, sprite:'dragon', scale:.14, sel:20, flying:true},   // нейтральный босс «Налёт дракона»
+};
+// в воздухе может атаковать только дальний бой/осадные (лучник range>0, катапульта range>0, башни отдельно)
+function canHitAir(u){ return UNIT[u.type] && UNIT[u.type].range>0; }
+
+/* ================= СОБЫТИЕ «НАЛЁТ ДРАКОНА» =================
+   Каждые 480–720с у ЦИТАДЕЛИ каждого игрока появляется свой дракон (нейтрал).
+   Предупреждение и рёв за 5с. Полёт по прямой (игнорирует местность/стены),
+   FSM: летит к Цитадели → в радиусе 3 тайлов дышит огнём (45 + splash 20 в 1.5 тайла).
+   Получив урон — переключается на обидчика (кулдаун смены 4с, защита от кайта),
+   после смерти цели возвращается к Цитадели. Бить его могут только лучники,
+   катапульты и башни. Награда за убийство: +150 железа +150 камня.            */
+const DRAGON_REWARD={i:150,s:150};
+const DRAGON_AGGRO_CD=4;      // сек — кулдаун смены цели (анти-кайт)
+function dragonSpawnPoint(k){
+  // ~25 тайлов от Цитадели в сторону нейтральной зоны (на маленькой карте — пропорционально),
+  // с разбросом ±55°; дракон летает — рельеф места спавна не важен
+  const cc={x:MAP/2,y:MAP/2}; const kx=k.tx+0.5, ky=k.ty+0.5;
+  const d0=Math.hypot(cc.x-kx,cc.y-ky);
+  const r=Math.min(25, Math.max(14, d0*1.2));
+  const base=Math.atan2(cc.y-ky,cc.x-kx);
+  for(let a=0;a<24;a++){
+    const ang=base+rnd(-0.95,0.95);
+    const tx=Math.round(kx+Math.cos(ang)*r), ty=Math.round(ky+Math.sin(ang)*r);
+    if(tx>=2&&ty>=2&&tx<MAP-2&&ty<MAP-2) return {tx,ty};
+  }
+  return {tx:clamp(Math.round(kx+ (MAP/2>kx?r:-r)),2,MAP-3), ty:clamp(ky,2,MAP-3)};
+}
+// вызвать ОДИН дракон к Цитадели игрока pid (используется и событием, и кнопкой теста)
+function summonDragon(pid){
+  const k=b0(pid); if(!k||k.hp<=0) return null;
+  const p=dragonSpawnPoint(k); const u=addUnit(2,'dragon',p.tx,p.ty,null);
+  u.home=null; u.flying=true; u._prey=pid;         // цель — Цитадель игрока pid
+  u.order={kind:'fly', tid:k.id}; u.target=k; u._aggroCd=0;
+  floaty(u.x,u.y-60,'ДРАКОН!','#ff7a4a');
+  if(Game&&Game.sound) Game.sound.roar();
+  return u;
+}
+function spawnDragons(){ for(const pid of [0,1]) summonDragon(pid); }
+function dragonEventTick(dt){
+  G.dragonTimer-=dt;
+  // предупреждение за 5 секунд до появления (один раз на дракона события)
+  if(G.dragonTimer<=5 && !G._dragonWarned){
+    G._dragonWarned=true;
+    for(const pid of [0,1]){
+      const k=b0(pid); if(!k) continue;
+      G.dragonWarn.push({pid, until:G.time+5.5});
+      const c=buildingCenter(k);
+      floaty(c.x,c.y-90,'Внимание! К вашему замку приближается дракон!','#ff7a4a');
+    }
+    if(Game&&Game.sound) Game.sound.roar();
+  }
+  if(G.dragonTimer<=0){ G.dragonTimer=rnd(480,720); G._dragonWarned=false; spawnDragons(); }
+  G.dragonWarn=G.dragonWarn.filter(w=>G.time<w.until);
+}
+function dragonTick(u, dt){
+  const def=UNIT.dragon;
+  u._aggroCd=Math.max(0,(u._aggroCd||0)-dt);
+  // актуальная цель: обидчик (пока жив) → иначе Цитадель «своей» жертвы
+  let t=u.target;
+  if(u._aggro){ const a=G.unitsById[u._aggro]||G.buildingsById[u._aggro]; if(a&&a.hp>0) t=a; else { u._aggro=null; t=null; } }
+  if(!t||t.hp<=0){ t=G.buildingsById[u.order.tid]||b0(u._prey); u._aggro=null; }
+  if(!t||t.hp<=0){
+    // цитадель пала (конец партии) или цель исчезла — улетает за карту и исчезает
+    u.x+=(u.x<0?-1:1)*def.speed*TILEPX*dt*3;
+    if(u.x<-TILEPX*4||u.x>TILEPX*4*MAP) destroyEntity(u,null);
+    return;
+  }
+  u.target=t;
+  const c=entCenter(t);
+  const d=Math.hypot(u.x-c.x,u.y-c.y);
+  const rng=def.range*TILEPX;
+  if(d>rng){
+    // ПОЛЁТ по прямой — стены, лес и горы его не держат
+    const step=def.speed*TILEPX*dt;
+    u.x+=(c.x-u.x)/d*step; u.y+=(c.y-u.y)/d*step;
+    if(Math.abs(c.x-u.x)>3) u.facing=c.x<u.x?-1:1;
+    u.anim='walk';
+  } else {
+    // ОГНЕННОЕ ДЫХАНИЕ: 45 урона цели + splash 20: по юнитам врага — в 1.5 тайла,
+    // по ЗДАНИЯМ — огонь долетает до 3 тайлов от точки удара
+    u.anim='attack'; u.moving=false;
+    if(Math.abs(c.x-u.x)>3) u.facing=c.x<u.x?-1:1;
+    if(u.atkCd<=0){
+      u.atkCd=def.as;
+      const owner=t.owner;   // жертва дракона (владелец цели)
+      applyHit('dragon',2,t,false,u);
+      const spl=1.5*TILEPX;
+      const hitT=pxToTile(c.x,c.y);   // точка удара в тайлах — для радиуса по зданиям
+      // splash ЖЖЁТ САМУ ЖЕРТВУ и её построение (лупит по её юнитам в 1.5 тайла) —
+      // плотная куча лучников вокруг башни наказывается, чужие отряды не задевает
+      for(const e of G.units.slice()){
+        if(e===t||e.owner!==owner||e.hp<=0||e.flying) continue;
+        if(Math.hypot(e.x-c.x,e.y-c.y)<=spl) dragonSplash(e,owner);
+      }
+      for(const bb of G.buildings.slice()){
+        if(bb===t||bb.owner!==owner||bb.hp<=0) continue;
+        const bc=buildingCenter(bb);
+        // здания: огонь долетает до 3 КЛЕТОК от точки удара (в тайловых координатах —
+        // в изометрии пиксельная дистанция по оси ≠ тайловая)
+        const bt2=pxToTile(bc.x,bc.y);
+        if(Math.hypot(bt2.x-hitT.x,bt2.y-hitT.y)<=3) dragonSplash(bb,owner);
+      }
+    }
+  }
+}
+function dragonSplash(e,owner){
+  const dmg=Math.max(1, UNIT.dragon.splash-armorOf(e));
+  e.hp-=dmg; if(isBuilding(e)) e.lastHit=G.time;
+  const c=entCenter(e); floaty(c.x,c.y-26,'-'+dmg,'#ff9a4a');
+  if(e.hp<=0) destroyEntity(e,2);   // урон нейтральный: статистики убийцы нет
+}
+
+// нейтральная сторона (разбойники): без экономики/победа-поражения — только данные для unitTick
+const NEUTRAL = {id:2,isBot:false,name:'Разбойники',res:{w:0,s:0,i:0,f:1},popMax:0,trainQ:[],gatherMult:1};
+const RESN = {w:'Дерево', s:'Камень', i:'Железо', f:'Еда'};
+const START_RES = {w:200, s:100, i:50, f:150};
+const BASE_CAP = 1000;
+const PEASANT_INTERVAL = 15;
+const AUTO_PEASANT_CAP = 10;                       // авто-прирост Цитадели — только до 10 крестьян
+const PEASANT_RECRUIT = {cost:{f:50}, time:10};    // ручное «Привлечь крестьянина»
+function canRecruitPeasant(pid){
+  const p=G.players[pid];
+  if(p.res.f<=0 || !canAfford(pid,PEASANT_RECRUIT.cost)) return false;
+  if(!b0(pid)) return false;
+  return totalSouls(pid)+p.trainQ.length < p.popMax;   // жильё/лимит населения по-прежнему нужен
+}
+function recruitPeasant(pid){
+  if(!canRecruitPeasant(pid)) return false;
+  const p=G.players[pid];
+  payCost(pid,PEASANT_RECRUIT.cost);
+  p.trainQ.push({type:'peasant', left:PEASANT_RECRUIT.time, src:b0(pid).id});
+  return true;
+}
+const FOOD_PER_UNIT = 0.1;   // 1 еда / 10 сек на душу
+const PROJ_SPEED = 12;
+const TILEPX = TW/2;         // ~32 px на тайл по оси
+// Ограничение месторождений: каждый тайл леса/скал/жилы имеет запас («жизнь»).
+// Крестьянин добывает строго из тайла, к которому его поставили; тайл с нулевым
+// запасом превращается в траву (объект исчезает). Здания-сдатчики (лесопилка,
+// каменоломня, рудник) ЁМКОСТИ НЕ ИМЕЮТ — в них просто сдают добытое.
+// Ферма (пашня) не истощается.
+
+/* ---------- утилиты ---------- */
+function isBuilding(e){ return e && e.fp!==undefined; }
+function buildingCenter(b){ const t=tileToPx(b.tx+(b.fp-1)/2, b.ty+(b.fp-1)/2); return {x:t.x, y:t.y+TH/2}; }
+function entCenter(e){ return isBuilding(e)?buildingCenter(e):{x:e.x, y:e.y}; }
+function armorOf(e){ return isBuilding(e) ? (BUILD[e.type].armor||0) : UNIT[e.type].armor; }
+function b0(pid){ return pid===0 ? G.keep0 : G.keep1; }
+function storageCap(pid){ let cap=BASE_CAP; for(const b of G.buildings) if(b.owner===pid&&b.built&&BUILD[b.type].store) cap+=BUILD[b.type].store; return cap; }
+function addResource(pid,res,amt){ const p=G.players[pid]; const m=p.gatherMult||1; p.res[res]=Math.min(storageCap(pid), p.res[res]+amt*m); }
+function canAfford(pid,cost){ const r=G.players[pid].res; return (!cost.w||r.w>=cost.w)&&(!cost.s||r.s>=cost.s)&&(!cost.i||r.i>=cost.i)&&(!cost.f||r.f>=cost.f); }
+function payCost(pid,cost){ const r=G.players[pid].res; if(cost.w)r.w-=cost.w; if(cost.s)r.s-=cost.s; if(cost.i)r.i-=cost.i; if(cost.f)r.f-=cost.f; }
+
+/* ---------- создание ---------- */
+// «Жизнь» тайла-месторождения (ед. ресурса). Баланс: здание вырабатывает своё
+// окружение за 4–6 минут активной работы — экономика выталкивает игрока
+// осваивать карту (в матче 15–25 мин истощение реально и заметно).
+//  лес      150 ед. на тайл (соло-рубщик ~2 ед./с ≈ минута на тайл)
+//  скалы    100 ед. (сдать можно только в каменоломню)
+//  железо    70 ед. (дефицитнее — кончается первым; сдача только в рудник)
+// Месторождение кончается — тайл становится травой. Ферма (пашня) не истощается.
+const TILE_YIELD = { 2:150, 3:100, 4:70 };  // лес/скалы/железо: ед. ресурса на тайл
+function makeGame(map){
+  const dep=new Float32Array(MAP*MAP);
+  for(let i=0;i<MAP*MAP;i++) dep[i]=TILE_YIELD[map[i]]||0;
+  return {
+    map, deposit:dep, _groundDirty:false,
+    time:0, over:false, winner:null, nextId:1,
+    ruins:[],   // «Древние каменоломни» — захватываемые точки (см. placeRuins/ruinsTick)
+    bandits:null,  // Лагерь Разбойников в центре (placeBanditCamp/banditCampTick)
+    dragonTimer:rnd(480,720), dragonWarn:[],   // событие «Налёт дракона»: таймер + предупреждения за 5с
+    up:{0:{blade:0,tools:0,masonry:0},1:{blade:0,tools:0,masonry:0}},   // улучшения Кузницы
+    buildingAt:new Int32Array(MAP*MAP),
+    buildings:[], buildingsById:{}, units:[], unitsById:{}, projs:[], floaties:[],
+    keep0:null, keep1:null,
+    players:{
+      0:{id:0,isBot:false,name:'Вы',res:{w:200,s:100,i:50,f:150},popMax:5,peasantTimer:PEASANT_INTERVAL,trainQ:[],fogExplored:new Uint8Array(MAP*MAP),fogVisible:new Uint8Array(MAP*MAP)},
+      1:{id:1,isBot:true,name:'Противник',res:{w:200,s:100,i:50,f:150},popMax:5,peasantTimer:PEASANT_INTERVAL,trainQ:[],fogExplored:new Uint8Array(MAP*MAP),fogVisible:new Uint8Array(MAP*MAP)},
+    },
+    bot:{state:'econ',timer:0},
+    stats:{0:{built:0,killed:0,lost:0,wallsBuilt:0},1:{built:0,killed:0,lost:0,wallsBuilt:0}},
+  };
+}
+function addBuilding(pid, type, tx, ty){
+  const def=BUILD[type];
+  // «Каменная кладка»: стены и башни строятся с +30% maxHp за уровень
+  const hpMul=(pid<2 && (type==='wall'||type==='tower')) ? 1+0.3*(G.up[pid].masonry||0) : 1;
+  const b={id:G.nextId++, type, owner:pid, tx, ty, fp:def.fp, hp:def.hp*hpMul, maxHp:def.hp*hpMul,
+    built:type==='keep', buildLeft:type==='keep'?0:def.time, lastHit:-99, _cd:0,
+    rot:def.img2 ? (G.players[pid].isBot ? (Math.random()<.5?1:0) : ((typeof Game!=='undefined'&&Game.wallRot)|0)) : 0};   // ориентация стены/ворот
+  G.buildings.push(b); G.buildingsById[b.id]=b;
+  for(let x=tx;x<tx+def.fp;x++) for(let y=ty;y<ty+def.fp;y++) G.buildingAt[y*MAP+x]=b.id;
+  // донжон: арт заметно больше логических 2×2 — добавляем блокирующее кольцо
+  // (+1 тайл во все стороны), чтобы юниты не проходили сквозь стены крепости
+  if(type==='keep'){
+    for(let x=tx-1;x<=tx+def.fp;x++) for(let y=ty-1;y<=ty+def.fp;y++){
+      if(x<0||y<0||x>=MAP||y>=MAP) continue;
+      const i=y*MAP+x; if(!G.buildingAt[i]) G.buildingAt[i]=-b.id;   // отрицательный id = только блокирует
+    }
+  }
+  if(def.pop) G.players[pid].popMax+=def.pop;
+  if(pid<2 && type==='wall') G.stats[pid].wallsBuilt++;
+  if(pid<2 && b.built) G.stats[pid].built++;
+  return b;
+}
+function addUnit(pid, type, tx, ty, homeB){
+  const def=UNIT[type];
+  const pt=tileToPx(tx,ty);
+  const u={id:G.nextId++, type, owner:pid, x:pt.x, y:pt.y, hp:def.hp, maxHp:def.hp,
+    order:{kind:'idle'}, path:null, needsPath:true, pathTimer:Math.random()*.5, target:null, atkCd:0,
+    facing:1, anim:'idle', animT:Math.random()*10, frame:0, carry:null, jobB:null, workT:0,
+    home:homeB||b0(pid)};
+  G.units.push(u); G.unitsById[u.id]=u;
+  return u;
+}
+function peasantCount(pid){ let n=0; for(const u of G.units) if(u.type==='peasant'&&u.owner===pid) n++; return n; }
+function armyCount(pid){ let n=0; for(const u of G.units) if(u.owner===pid&&!UNIT[u.type].worker) n++; return n; }
+function totalSouls(pid){ return peasantCount(pid)+armyCount(pid); }
+
+/* ---------- размещение зданий ---------- */
+function hasAdjacentTile(tx,fp,ty,type){
+  for(let x=tx-1;x<=tx+fp;x++) for(let y=ty-1;y<=ty+fp;y++){
+    if(x<0||y<0||x>=MAP||y>=MAP) continue;
+    if(x>=tx&&x<tx+fp&&y>=ty&&y<ty+fp) continue;
+    if(G.map[y*MAP+x]===type) return true;
+  }
+  return false;
+}
+function terrainUnder(tx,fp,ty,type){
+  for(let x=tx;x<tx+fp;x++) for(let y=ty;y<ty+fp;y++) if(G.map[y*MAP+x]===type) return true;
+  return false;
+}
+function canPlace(pid,type,tx,ty){
+  const def=BUILD[type];
+  if(tx<0||ty<0||tx+def.fp>MAP||ty+def.fp>MAP) return false;
+  for(let x=tx;x<tx+def.fp;x++) for(let y=ty;y<ty+def.fp;y++){
+    if(G.buildingAt[y*MAP+x]) return false;
+    const t=G.map[y*MAP+x];
+    if(t===TERRAIN.FOREST||t===TERRAIN.ROCK||t===TERRAIN.IRON) return false;
+  }
+  if(def.needT && !terrainUnder(tx,def.fp,ty,def.needT)) return false;
+  return true;
+}
+function tryPlace(pid,type,tx,ty){
+  if(!canPlace(pid,type,tx,ty) || !canAfford(pid,BUILD[type].cost)) return null;
+  payCost(pid,BUILD[type].cost);
+  const b=addBuilding(pid,type,tx,ty);
+  if(Game&&Game.sound) Game.sound.click();
+  // переназначить свободных крестьян (только простаивающих: добыча/ремонт/приказы — вечные)
+  for(const u of G.units) if(u.type==='peasant'&&u.owner===pid&&u.jobB==null&&u.order.kind==='idle') assignWorker(u);
+  return b;
+}
+
+/* ---------- найм ---------- */
+const UNIT_REQ = {spearman:'barracks', archer:'barracks', swordsman:'barracks', ram:'siege', catapult:'siege'};
+function hasBuilt(pid,type){ for(const b of G.buildings) if(b.owner===pid&&b.type===type&&b.built) return b; return null; }
+function canTrainUnit(pid,type){
+  const def=UNIT[type]; if(def.worker) return false;
+  const need=UNIT_REQ[type]; if(need && !hasBuilt(pid,need)) return false;
+  if(G.players[pid].res.f<=0) return false;
+  // нужен свободный крестьянин, которого найм «заберёт» (каждый в очереди резервирует одного)
+  if(peasantCount(pid) - G.players[pid].trainQ.length < 1) return false;
+  if(!canAfford(pid,def.cost)) return false;
+  return true;
+}
+function trainStart(pid, unitType){
+  if(!canTrainUnit(pid,unitType)) return false;
+  const p=G.players[pid], def=UNIT[unitType];
+  payCost(pid,def.cost);
+  const src=hasBuilt(pid, UNIT_REQ[unitType]) || b0(pid);
+  p.trainQ.push({type:unitType, left:def.time, src:src.id});
+  return true;
+}
+function queueTick(p, dt){
+  if(!p.trainQ.length) return;
+  const famine=p.res.f<=0;
+  const item=p.trainQ[0];
+  item.left-=dt*(famine?0.4:1);
+  if(item.left<=0){
+    p.trainQ.shift();
+    const home=G.buildingsById[item.src]||b0(p.id);
+    // спавн ПЕРЕД зданием через 1 пустую клетку (в изометрии передний угол — вниз экрана, там
+    // юнит рисуется поверх здания и его видно); у донжона — за блокирующим кольцом.
+    const fx=home.tx+home.fp, fy=home.ty+home.fp;
+    const pad=home.type==='keep'?1:0;
+    const gap=home.type==='keep'?0:1;   // между зданием и воином — 1 свободная клетка
+    let sx=fx+pad+gap, sy=fy+pad+gap;
+    if(!tilePassable(sx,sy,p.id)){
+      for(const [dx,dy] of [[1,0],[0,1],[2,0],[0,2],[-1,1],[1,-1],[2,1],[1,2],[3,0],[0,3]]){
+        if(tilePassable(fx+pad+gap+dx,fy+pad+gap+dy,p.id)){ sx=fx+pad+gap+dx; sy=fy+pad+gap+dy; break; }
+      }
+    }
+    // джиттер только «вперёд к зрителю» (+tx/+ty): иначе юнит оказывается за
+    // передним краем фундамента и здание рисует его с собой сверху (его не видно)
+    const u=addUnit(p.id,item.type, sx+rnd(0,.45), sy+rnd(0,.45), home);
+    if(UNIT[item.type].worker){
+      // привлечённый крестьянин (кнопка Цитадели): сразу идёт работать
+      if(p.id===0) assignWorker(u);
+      else u.order={kind:'gather', tx:home.tx, ty:home.ty+home.fp+1}, u.needsPath=true;
+    } else {
+      // найм воина забирает крестьянина: удаляем одного свободного
+      let freed=false;
+      for(const v of G.units){ if(v.owner===p.id&&v.type==='peasant'&&v.jobB==null){ destroySilent(v); freed=true; break; } }
+      if(!freed){ for(const v of G.units){ if(v.owner===p.id&&v.type==='peasant'){ v.jobB=null; destroySilent(v); break; } } }
+      if(p.id===1){ u.order={kind:'gather', tx:home.tx, ty:home.ty+home.fp+1}; u.needsPath=true; }
+    }
+  }
+}
+function clearBuildingTiles(e){
+  // чистим и блокирующее кольцо донжона (хранится как -id)
+  const ring=e.type==='keep'?1:0;
+  for(let x=e.tx-ring;x<e.tx+e.fp+ring;x++) for(let y=e.ty-ring;y<e.ty+e.fp+ring;y++){
+    if(x<0||y<0||x>=MAP||y>=MAP) continue;
+    if(G.buildingAt[y*MAP+x]===e.id||G.buildingAt[y*MAP+x]===-e.id) G.buildingAt[y*MAP+x]=0;
+  }
+}
+function destroySilent(e){
+  if(isBuilding(e)){
+    clearBuildingTiles(e);
+    if(e.type==='tower') releaseGarrison(e);   // гарнизон выходит наружу
+    G.buildings=G.buildings.filter(b=>b!==e); delete G.buildingsById[e.id];
+  } else { G.units=G.units.filter(u=>u!==e); delete G.unitsById[e.id]; }
+}
+
+/* ---------- приказы ---------- */
+function issueMove(units, tx, ty, attackMove){
+  const n=units.length, cols=Math.ceil(Math.sqrt(n));
+  units.forEach((u,i)=>{
+    const cx=Math.round(tx)+(i%cols)-(cols>>1);
+    const cy=Math.round(ty)+((i/cols)|0)-(cols>>1);
+    u.target=null;
+    if(attackMove){ u.order={kind:'amove', tx:cx, ty:cy}; }
+    else if(u.type==='peasant'){ u.order={kind:'move', tx:cx, ty:cy}; u.jobB=null; u._back=null; }
+    else u.order={kind:'move', tx:cx, ty:cy};
+    u.path=null; u.needsPath=true;
+  });
+}
+function issueAttackUnits(units, target){
+  for(const u of units){
+    // осадные орудия атакуют только здания/стены (по ТЗ)
+    if(UNIT[u.type].siegeOnly && !isBuilding(target)) continue;
+    // в воздухе бьёт только дальний бой/осадные; ближним приказ игнорируем
+    if(!isBuilding(target) && target.flying && !canHitAir(u)) continue;
+    u.order={kind:'attack', tid:target.id}; u.target=target; u.path=null; u.needsPath=true;
+  }
+}
+function issueStand(units){ for(const u of units){ u.garrisonB=null; u.order={kind:'stand'}; u.target=null; u.path=null; u.needsPath=true; } }
+/* --- гарнизон башни: лучник заходит внутрь (становится невидимым), башня стреляет --- */
+function towerGarrison(b){ let n=0; for(const u of G.units) if(u.garrisonB===b.id) n++; return n; }
+function issueGarrison(archers, b){
+  const max=BUILD[b.type].garrisonMax||0; let put=0;
+  for(const u of archers){
+    if(u.type!=='archer'||u.owner!==b.owner||u.garrisonB) continue;
+    if(towerGarrison(b)>=max) break;
+    u.garrisonB=b.id; u.target=null; u.carry=null; u.path=null;
+    u.order={kind:'garrison', bid:b.id}; put++;
+  }
+  return put>0;
+}
+function releaseGarrison(b){
+  // вывести гарнизон на ближайший проходимый тайл у башни
+  for(const u of G.units) if(u.garrisonB===b.id){
+    u.garrisonB=null; u.order={kind:'idle'}; u.path=null; u.needsPath=true;
+    outer: for(let r=1;r<=4;r++) for(let dx=-r;dx<=r;dx++) for(let dy=-r;dy<=r;dy++){
+      if(Math.max(Math.abs(dx),Math.abs(dy))!==r) continue;
+      const tx=b.tx+dx, ty=b.ty+dy;
+      if(tilePassable(tx,ty,u.owner)){ const p=tileToPx(tx,ty); u.x=p.x; u.y=p.y; break outer; }   // та же конвенция, что у stepAlong
+    }
+  }
+}
+function issuePatrol(units, tx, ty){
+  for(const u of units){
+    const s=uTile(u);
+    // патруль между текущей позицией и указанной точкой
+    u.order={kind:'patrol', ax:Math.round(s.x), ay:Math.round(s.y), bx:tx, by:ty, alt:0};
+    u.target=null; u.path=null; u.needsPath=true;
+  }
+}
+
+/* ---------- поиск пути / движение ---------- */
+function uTile(u){ return pxToTile(u.x,u.y); }
+function ensurePath(u){
+  const o=u.order;
+  let tx,ty;
+  if(o.kind==='attack'||o.kind==='defend'){
+    const t=u.target||(o.tid!=null?G.unitsById[o.tid]:null);
+    if(!t||t.hp<=0){ if(o.kind==='defend') return; u.target=null; u.order={kind:'idle'}; return; }
+    u.target=t;
+    if(isBuilding(t)){ tx=t.tx; ty=t.ty; } else { const tt=pxToTile(t.x,t.y); tx=Math.round(tt.x); ty=Math.round(tt.y); }
+  } else if(o.kind==='move'||o.kind==='amove'){ tx=o.tx; ty=o.ty; }
+  else if(o.kind==='patrol'){
+    if(u.target && u.target.hp>0){ if(isBuilding(u.target)){tx=u.target.tx;ty=u.target.ty;} else {const tt=pxToTile(u.target.x,u.target.y); tx=Math.round(tt.x); ty=Math.round(tt.y);} }
+    else { tx=o.alt?o.bx:o.ax; ty=o.alt?o.by:o.ay; }
+  }
+  else if(o.kind==='work'){ const b=G.buildingsById[u.jobB]; if(!b){assignWorker(u);return;} tx=b.tx; ty=b.ty; }
+  else if(o.kind==='gather'){ tx=o.ti%MAP; ty=(o.ti/MAP)|0; }
+  else if(o.kind==='deliver'){ const b=G.buildingsById[u._store]; if(!b){u.order={kind:'idle'};return;} tx=b.tx; ty=b.ty; }
+  else if(o.kind==='repair'){ const b=G.buildingsById[o.bid]; if(!b){u.order={kind:'idle'};return;} tx=b.tx+b.fp; ty=b.ty+b.fp; }   // цель — тайл перед зданием
+  else if(o.kind==='guard'){ tx=o.hx; ty=o.hy; }
+  else return;
+  const s=uTile(u);
+  const path=findPath(s.x, s.y, tx, ty, u.owner);
+  if(path && path.length>1){ u.path=path.slice(1); } else { u.path=[]; }
+  u.needsPath=false; u.pathTimer=rnd(1.2,1.8);
+}
+function stepAlong(u, dt, speedTiles){
+  if(!u.path||!u.path.length){ u.anim='idle'; return true; }
+  const node=u.path[0];
+  const pt=tileToPx(node[0],node[1]);
+  let dx=pt.x-u.x, dy=pt.y-u.y; const d=Math.hypot(dx,dy);
+  const step=speedTiles*TILEPX*dt;
+  if(d<=step||d<1){ u.x=pt.x; u.y=pt.y; u.path.shift(); if(!u.path.length){ return true; } }
+  else { u.x+=dx/d*step; u.y+=dy/d*step; if(Math.abs(dx)>2) u.facing=dx<0?-1:1; u.anim='walk'; }
+  return false;
+}
+
+/* ---------- урон ---------- */
+function floaty(x,y,text,color){ G.floaties.push({x,y,text,color,life:1.1}); }
+function computeDamage(attType, def){
+  const a=UNIT[attType];
+  let dmg=a.dmg, mult=1;
+  if(a.bonus){
+    if(isBuilding(def) && a.bonus.__building) mult=Math.max(mult,a.bonus.__building);
+    else if(!isBuilding(def) && a.bonus[def.type]) mult=Math.max(mult,a.bonus[def.type]);
+  }
+  let final=Math.max(1, dmg*mult - armorOf(def));
+  if(!isBuilding(def) && a.range>0 && UNIT[def.type].rangedResist) final*=(1-UNIT[def.type].rangedResist);
+  return Math.max(1, Math.round(final));
+}
+// «Закалка клинков»: +20% к итоговому урону пехоты за уровень (осадные — нет)
+function bladeMul(attType,owner){
+  return (owner<2 && INFANTRY[attType]) ? 1+0.2*(G.up[owner].blade||0) : 1;
+}
+function applyHit(attType, owner, def, isRanged, from){
+  if(def.hp<=0) return;
+  // матрица целей: дракон В ВОЗДУХЕ — по нему бьёт только дальний бой и осадные
+  if(def.flying){ const adef=UNIT[attType]; if(!adef||!(adef.range>0)) return; }
+  const dmg=Math.max(1,Math.round(computeDamage(attType, def)*bladeMul(attType,owner)));
+  def.hp-=dmg;
+  if(isBuilding(def)) def.lastHit=G.time;
+  const c=entCenter(def); floaty(c.x,c.y-22,'-'+dmg, isRanged?'#ffd77a':'#ff6b5e');
+  // дракон «даёт сдачу»: цель меняется на обидчика, кулдаун смены 4с (анти-кайт
+  // двумя лучниками) — пока он не истёк, добивает текущего
+  if(def.flying && from && !isBuilding(from) && from.owner!==def.owner && from.hp>0){
+    if((def._aggroCd||0)<=0){ def._aggro=from.id; def._aggroCd=DRAGON_AGGRO_CD; }
+  }
+  // крестьянин отвечает на удар: отбивается от обидчика, а после — возвращается к работе
+  // (на дракона не кидается — ближним до воздуха не достать)
+  if(from && !isBuilding(def) && !isBuilding(from) && def.type==='peasant' && !from.flying &&
+     from.owner!==def.owner && from.hp>0 && def.order.kind!=='attack' && def.order.kind!=='defend'){
+    const o=def.order;
+    def._retalBack={kind:o.kind, ti:o.ti, terrain:o.terrain, bid:o.bid};   // работу не теряем
+    def.order={kind:'defend', tid:from.id};
+    def.path=null; def.needsPath=true;
+  }
+  // боевой юнит отвечает на удар: набрасывается на обидчика, а если прямо сейчас
+  // есть враг ближе обидчика — бьёт ближайшего (стоит/ждёт/patrol-стойка)
+  if(from && !isBuilding(def) && !isBuilding(from) && def.type!=='peasant' &&
+     from.owner!==def.owner && from.hp>0 && (canHitAir(def)||!from.flying) &&
+     (def.order.kind==='idle'||def.order.kind==='stand'||def.order.kind==='move'||def.order.kind==='guard')){
+    let tgt=from, dT=Math.hypot(from.x-def.x,from.y-def.y);
+    for(const e of G.units){
+      if(e===from||e.hp<=0||e.garrisonB||e.owner===def.owner||e===def) continue;
+      const d=Math.hypot(e.x-def.x,e.y-def.y);
+      if(d<dT){dT=d;tgt=e;}
+    }
+    def.order={kind:'attack', tid:tgt.id}; def.target=tgt;
+    def.path=null; def.needsPath=true;
+  }
+  // РАЗБОЙНИКИ (охрана лагеря, owner 2) отвечают ТОМУ, кто их бьёт, — даже когда
+  // уже сцепились с другим (классический кайт «подстрелить одного»), и по выстрелам
+  // вражеской башни. Кулдаун смены 3с — анти-кайт: перекидывать охраны с лучника на
+  // лучника каждые полсекунды не выйдет. Домой к лагерю их по-прежнему возвращает
+  // правило «оторвался больше чем на 9 тайлов» (banditCampTick).
+  if(def.owner===2 && def.hp>0 && from && from.hp>0 && from.owner!==2 &&
+     (def.order.kind==='guard'||def.order.kind==='attack') && (def._swCd||0)<=0 && (def._aggro||0)<=0){
+    def.order={kind:'attack', tid:from.id}; def.target=from;
+    def.path=null; def.needsPath=true; def._swCd=BANDIT_SWITCH_CD; def._aggro=0;
+  }
+  if(def.hp<=0) destroyEntity(def, owner);
+}
+function destroyEntity(e, killerPid){
+  if(isBuilding(e)){
+    const pid=e.owner, def=BUILD[e.type];
+    clearBuildingTiles(e);
+    if(e.type==='tower') releaseGarrison(e);   // лучники выходят из разрушенной башни
+    if(def.pop) G.players[pid].popMax=Math.max(0,G.players[pid].popMax-def.pop);
+    G.buildings=G.buildings.filter(b=>b!==e); delete G.buildingsById[e.id];
+    for(const u of G.units) if(u.jobB===e.id){ u.jobB=null; assignWorker(u); }
+    if(killerPid!=null&&killerPid<2) G.stats[killerPid].killed++;
+    if(e.type==='keep'){ G.over=true; G.winner=killerPid!=null?(killerPid<2?killerPid:(pid===0?1:0)):(pid===0?1:0); }
+    if(Game&&Game.sound) Game.sound.boom();
+  } else {
+    const pid=e.owner, def=UNIT[e.type];
+    G.units=G.units.filter(u=>u!==e); delete G.unitsById[e.id];
+    // нейтралы (owner=2) не фигурируют в статистике игроков
+    if(killerPid!=null&&killerPid<2) G.stats[killerPid].killed++;
+    if(pid<2) G.stats[pid].lost++;
+    // награда за убитого ДРАКОНА: +150 железа +150 камня
+    if(e.type==='dragon' && killerPid!=null && killerPid<2){
+      addResource(killerPid,'i',DRAGON_REWARD.i); addResource(killerPid,'s',DRAGON_REWARD.s);
+      floaty(e.x,e.y-46,'ДРАКОН УБИТ! +150⛏ +150🪨','#ffd77a');
+    }
+  }
+}
+
+/* ---------- месторождения: «жизнь» тайлов ---------- */
+function drainTile(i,amt){
+  const take=Math.min(amt,G.deposit[i]);
+  G.deposit[i]-=take;
+  if(G.deposit[i]<=0.01){ G.map[i]=TERRAIN.GRASS; G._groundDirty=true; }
+  return take;
+}
+// лес/горы непроходимы: чтобы добывать тайл, к нему нужен свободный сосед (встать вплотную)
+function hasOpenNeighbor(tx,ty){
+  for(let dx=-1;dx<=1;dx++) for(let dy=-1;dy<=1;dy++){
+    if(!dx&&!dy) continue;
+    if(tilePassable(tx+dx,ty+dy,-1)) return true;
+  }
+  return false;
+}
+// перенацелить добычу на ближайший ДОСТУПНЫЙ тайл того же типа (глубина рощи/горы — издалека не добраться)
+function gatherTargetFor(i){
+  const terrain=G.map[i];
+  if(G.deposit[i]<=0) return -1;
+  const tx=i%MAP, ty=(i/MAP)|0;
+  if(hasOpenNeighbor(tx,ty)) return i;
+  for(let r=2;r<=6;r++){
+    let bd=1e18,bi=-1;
+    const x0=Math.max(0,tx-r),x1=Math.min(MAP-1,tx+r),y0=Math.max(0,ty-r),y1=Math.min(MAP-1,ty+r);
+    for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++){
+      if(Math.max(Math.abs(x-tx),Math.abs(y-ty))!==r) continue;
+      const j=y*MAP+x;
+      if(G.map[j]!==terrain||G.deposit[j]<=0||!hasOpenNeighbor(x,y)) continue;
+      const d=dist2(x,y,tx,ty); if(d<bd){bd=d;bi=j;}
+    }
+    if(bi>=0) return bi;
+  }
+  return -1;
+}
+// ближайшее живое месторождение нужного типа от точки (px)
+function findGatherTile(pid, terrain, x, y, maxR){
+  const c=pxToTile(x,y); const cx=c.x, cy=c.y;
+  let best=-1,bd=1e18;
+  const x0=Math.max(0,Math.floor(cx-maxR)),x1=Math.min(MAP-1,Math.ceil(cx+maxR));
+  const y0=Math.max(0,Math.floor(cy-maxR)),y1=Math.min(MAP-1,Math.ceil(cy+maxR));
+  for(let ty=y0;ty<=y1;ty++) for(let tx=x0;tx<=x1;tx++){
+    const i=ty*MAP+tx;
+    if(G.map[i]!==terrain || G.deposit[i]<=0) continue;
+    if(!hasOpenNeighbor(tx,ty)) continue;   // в глубине горы/леса не добыть — нужен подход
+    const d=dist2(tx,ty,cx,cy);
+    if(d<bd){bd=d;best=i;}
+  }
+  return best;
+}
+// нормы добычи крестьянином тайла нужного типа
+const GATHER_DEF = {
+  [TERRAIN.FOREST]:{res:'w', rate:2,   period:3},
+  [TERRAIN.ROCK]  :{res:'s', rate:2,   period:4},
+  [TERRAIN.IRON]  :{res:'i', rate:1.5, period:5},
+};
+// пункт сдачи для ресурса (здание строится в любом месте, ёмкости не имеет)
+const DROP_TYPE = {w:'sawmill', s:'quarry', i:'ironsite'};
+function nearestDrop(u, res){
+  const t=DROP_TYPE[res]; let best=null,bd=1e18;
+  for(const b of G.buildings){
+    if(b.owner!==u.owner||b.type!==t||!b.built) continue;
+    const c=buildingCenter(b); const d=dist2(u.x,u.y,c.x,c.y);
+    if(d<bd){bd=d;best=b;}
+  }
+  return best;
+}
+
+/* ---------- крестьянин: работа/добыча -> доставка -> обратно ---------- */
+function freeWorkersAt(b){ let n=0; for(const u of G.units) if(u.type==='peasant'&&u.jobB===b.id) n++; return n; }
+// куда крестьянин сдаёт ресурс: дерево — в лесопилку, если есть, иначе в амбар/донжон;
+// камень и железо — ТОЛЬКО в каменоломню/рудник (в замок нельзя)
+function dropFor(u, res){
+  if(res==='f') return nearestStore(u);           // еда — всегда в амбар/донжон
+  if(res==='w') return nearestDrop(u,'w')||nearestStore(u);   // дерево — в лесопилку, иначе в амбар/донжон
+  return nearestDrop(u,res);                      // камень/железо — только в каменоломню/рудник
+}
+// ближайшее живое месторождение, которое есть куда сдать (для авто-назначения)
+function findGatherJob(u){
+  let best=-1,bt=-1,bd=1e18;
+  for(const terrain of [TERRAIN.FOREST,TERRAIN.ROCK,TERRAIN.IRON]){
+    const res=GATHER_DEF[terrain].res;
+    if(res!=='w' && !hasBuilt(u.owner,DROP_TYPE[res])) continue;
+    const i=findGatherTile(u.owner,terrain,u.x,u.y,14);
+    if(i<0) continue;
+    const px=tileToPx(i%MAP,(i/MAP)|0);
+    const d=Math.hypot(px.x-u.x,px.y-u.y);
+    if(d<bd){bd=d;best=i;bt=terrain;}
+  }
+  return best>=0?{ti:best,terrain:bt}:null;
+}
+// (балл — просто расстояние до тайла: путь туда+обратно у всех примерно пропорционален)
+// приказ игрока: встать на постоянную добычу тайла (пока не дадут другую работу)
+function issueGather(units, tx, ty){
+  let i=(ty|0)*MAP+(tx|0);
+  const terrain=G.map[i];
+  const gdef=GATHER_DEF[terrain];
+  if(!gdef || G.deposit[i]<=0) return false;
+  // указали на тайл в глубине рощи/горы — переставляем на ближайший доступный край того же типа
+  const tgt=gatherTargetFor(i);
+  if(tgt<0) return false;
+  i=tgt;
+  for(const u of units){
+    if(u.type!=='peasant') continue;
+    if(terrain!==TERRAIN.FOREST && !hasBuilt(u.owner,DROP_TYPE[gdef.res])){
+      floaty(u.x,u.y-30, gdef.res==='s'?'Нужна каменоломня!':'Нужен рудник!','#ffb27a');
+      return false;
+    }
+    u.jobB=null; u.carry=null;
+    u.order={kind:'gather', ti:i, terrain};
+    u.path=null; u.needsPath=true;
+  }
+  return true;
+}
+function assignWorker(u){
+  let best=null,bestScore=1e9;
+  const foodLow=G.players[u.owner].res.f<90;
+  for(const b of G.buildings){
+    if(b.owner!==u.owner) continue;
+    const def=BUILD[b.type]; if(!def.workers) continue;
+    if(freeWorkersAt(b)>=def.workers) continue;
+    const c=buildingCenter(b); const d=Math.sqrt(dist2(u.x,u.y,c.x,c.y));
+    // при нехватке еды ферма — вне конкуренции; вообще еда немного приоритетнее
+    let score=d-(b.built?0:6);
+    if(def.res==='f') score-= foodLow?80:12;
+    if(score<bestScore){bestScore=score;best=b;}
+  }
+  u.carry=null;
+  if(best){ u.jobB=best.id; u.order={kind:'work'}; }
+  else {
+    // мест на фермах нет — идти рубить/копать (лес доступен всегда, камень/железо — если есть шахта)
+    const gj=findGatherJob(u);
+    if(gj){ u.jobB=null; u.order={kind:'gather', ti:gj.ti, terrain:gj.terrain}; }
+    else { u.jobB=null; u.order={kind:'idle'}; }
+  }
+  u.path=null; u.needsPath=true;
+}
+function nearestStore(u){
+  let best=null,bd=1e18;
+  for(const b of G.buildings){
+    if(b.owner!==u.owner||!b.built) continue;
+    if(b.type!=='store'&&b.type!=='keep') continue;
+    const c=buildingCenter(b); const d=dist2(u.x,u.y,c.x,c.y);
+    if(d<bd){bd=d;best=b;}
+  }
+  return best;
+}
+// завершение партии: отнести на склад
+function beginDeliver(u){
+  const s=dropFor(u,u.carry.res);
+  if(!s){
+    // сдавать некуда (камня/железа без шахты не бывает — но на всякий случай держим в ноше)
+    u.order={kind:'hold'}; u.path=null; u.needsPath=true; return;
+  }
+  u._store=s.id; u._back=u._back||(G.buildingsById[u.jobB]?{kind:'work'}:null);
+  u.order={kind:'deliver'}; u.path=null; u.needsPath=true;
+}
+function backToJob(u){
+  const o=u._back||(G.buildingsById[u.jobB]?{kind:'work'}:{kind:'idle'});
+  u._back=null; u.order=o; u.workT=0; u.path=null; u.needsPath=true;
+}
+// приказ ремонта: крестьяне чинят своё повреждённое здание (ПКМ по нему)
+function issueRepair(units, b){
+  let n=0;
+  for(const u of units){
+    if(u.type!=='peasant'||u.owner!==b.owner||u.garrisonB) continue;
+    const o=u.order;
+    if(!u._back){   // запоминаем постоянную работу, к которой вернуться после починки
+      if(o.kind==='gather') u._back={kind:'gather', ti:o.ti, terrain:o.terrain};
+      else if(o.kind==='work') u._back={kind:'work'};
+    }
+    u.order={kind:'repair', bid:b.id};
+    u.path=null; u.needsPath=true; u.workT=0; n++;
+  }
+  return n;
+}
+// куда крестьянина вернуть после починки/ремонтов (вечная работа — добыча или ферма)
+function repairBackToJob(u){
+  const b=u._back; u._back=null; u.target=null;
+  if(b&&b.kind==='gather'&&G.map[b.ti]===b.terrain&&G.deposit[b.ti]>0){ u.order=b; }
+  else if(b&&b.kind==='work'&&G.buildingsById[u.jobB]&&BUILD[G.buildingsById[u.jobB].type].workers){ u.order=b; }
+  else assignWorker(u);
+  u.path=null; u.needsPath=true;
+}
+const REPAIR_RATE=10;   // HP/сек на крестьянина
+
+/* Починка ПЛАТНАЯ: полный ремонт стоит ровно столько же ресурсов, сколько ушло
+   на постройку — списывается пропорционально восстановленному HP (и крестьянами,
+   и пассивным восстановлением). Цитадель построена бесплатно — для неё задана
+   отдельная цена ремонта (по пропорции башни: ~0,05🪵 + 0,1🪨 за HP). */
+function repairCostOf(b){ return BUILD[b.type].repCost || BUILD[b.type].cost; }
+function payRepair(b, wantHp){
+  const c=repairCostOf(b); const p=G.players[b.owner];
+  if(!p||!c) return wantHp;
+  let hp=wantHp;
+  for(const k of ['w','s','i','f']){ if(!c[k]) continue; hp=Math.min(hp, p.res[k]*b.maxHp/c[k]); }
+  if(hp<=0) return 0;
+  for(const k of ['w','s','i','f']){ if(!c[k]) continue; p.res[k]-=c[k]*hp/b.maxHp; }
+  return hp;
+}
+
+/* ============================================================
+   НЕЙТРАЛЬНЫЕ ОБЪЕКТЫ КАРТЫ
+   ============================================================ */
+const RUIN_R=150;       // радиус захвата древней каменоломни, px
+const RUIN_HOLD=5;      // сколько секунд стоять своими, чтобы поднять флаг
+const RUIN_PERIOD=5;    // раз в 5 секунд
+const RUIN_YIELD=5;     // +5 железа ИЛИ +10 камня (что нужнее)
+const BAND_TOWER_R=9;
+const BANDIT_SWITCH_CD=3;   // сек — анти-кайт: разбойник отвечает обидчику, но цель меняет не чаще раза в 3с   // башня в центре — давит на лагерь разбойников
+function isNeutralUnit(u){ return u.owner===2; }
+
+function findRuinSpot(){
+  const k0=b0(0), k1=b0(1);
+  for(let a=0;a<500;a++){
+    const tx=ri(5,MAP-6), ty=ri(5,MAP-6), i=ty*MAP+tx;
+    if(G.map[i]!==TERRAIN.GRASS||G.buildingAt[i]) continue;
+    // не ближе 1/4 карты от обеих стартовых баз
+    if(Math.hypot(tx-k0.tx,ty-k0.ty)<MAP/4) continue;
+    if(Math.hypot(tx-k1.tx,ty-k1.ty)<MAP/4) continue;
+    if(Math.hypot(tx-(MAP>>1),ty-(MAP>>1))<9) continue;   // не совмещать с лагерем разбойников
+    return {tx,ty};
+  }
+  return null;
+}
+function placeRuins(){
+  G.ruins=[];
+  const s=findRuinSpot(); if(!s) return;
+  G.ruins.push({x:tileToPx(s.tx,s.ty).x, y:tileToPx(s.tx,s.ty).y+TH/2,
+                tx:s.tx, ty:s.ty, owner:null, holdPid:null, hold:0, t:0});
+}
+function ruinsTick(dt){
+  for(const r of G.ruins){
+    let c0=0,c1=0;
+    for(const u of G.units){
+      if(u.hp<=0||isNeutralUnit(u)||u.garrisonB) continue;   // разбойники не «стоят» за флаг
+      if(Math.hypot(u.x-r.x,u.y-r.y)>RUIN_R) continue;
+      if(u.owner===0)c0++; else if(u.owner===1)c1++;
+    }
+    // захват: у точки стоят ТОЛЬКО ваши — 5 секунд подряд
+    if(c0>0&&c1>0){ r.holdPid=null; r.hold=0; }
+    else if(c0>0||c1>0){
+      const pid=c0>0?0:1;
+      if(r.holdPid!==pid){ r.holdPid=pid; r.hold=0; }
+      r.hold+=dt;
+      if(r.hold>=RUIN_HOLD) r.owner=pid;   // флаг сменился на наш цвет
+    }
+    else { r.holdPid=null; r.hold=0; }
+    // доход
+    if(r.owner===null) continue;
+    r.t+=dt;
+    if(r.t>=RUIN_PERIOD){
+      r.t-=RUIN_PERIOD;
+      const res=G.players[r.owner].res;
+      if(res.i<res.s){ addResource(r.owner,'i',RUIN_YIELD); floaty(r.x,r.y-40,'+'+RUIN_YIELD+'⛏','#bfe3ff'); }
+      else           { addResource(r.owner,'s',RUIN_YIELD*2); floaty(r.x,r.y-40,'+'+(RUIN_YIELD*2)+'🪨','#e8e2d2'); }
+    }
+  }
+}
+
+/* ---------- Лагерь Разбойников (центр карты) ---------- */
+const BAND_TYPE=['spearman','archer','spearman','swordsman'];
+const BAND_BONUS={w:150,s:120,i:80,f:120};
+const FREE_SQUAD=['swordsman','swordsman','archer','archer'];
+function placeBanditCamp(){
+  const cx=MAP>>1, cy=MAP>>1;
+  // поляна под лагерь: центр и соседние тайлы делаем проходимыми лугами
+  for(let dx=-3;dx<=3;dx++) for(let dy=-3;dy<=3;dy++){
+    const tx=cx+dx,ty=cy+dy;
+    if(tx<1||ty<1||tx>=MAP-1||ty>=MAP-1) continue;
+    const i=ty*MAP+tx;
+    G.map[i]=TERRAIN.GRASS; G.deposit[i]=0;
+  }
+  const c=tileToPx(cx,cy);
+  G.bandits={x:c.x,y:c.y+TH/2,tx:cx,ty:cy,cleared:false,guardIds:[]};
+  // 4 разносоставных охранника вокруг центра (нейтральный игрок 2)
+  const ring=[[0,-1.4],[1.4,0],[0,1.4],[-1.4,0]];
+  for(let k=0;k<BAND_TYPE.length;k++){
+    const hx=cx+ring[k][0], hy=cy+ring[k][1];
+    const u=addUnit(2,BAND_TYPE[k],hx,hy,null);
+    u.order={kind:'guard', hx, hy, radius:(UNIT[BAND_TYPE[k]].range>0?5:2.5)};
+    u._post=[hx,hy];   // пост запоминаем: после боя/откатов страж возвращается именно сюда
+    G.bandits.guardIds.push(u.id);
+  }
+}
+function banditCampAlive(b){ for(const id of b.guardIds){ const u=G.unitsById[id]; if(u&&u.hp>0) return true; } return false; }
+function banditCampTick(dt){
+  const b=G.bandits; if(!b||b.cleared) return;
+  if(!banditCampAlive(b)){
+    b.cleared=true;
+    // победитель = кто стоит у разграбленного лагеря (ближайший не-нейтрал), иначе 0
+    let killer=0,bd=1e18;
+    for(const u of G.units){
+      if(u.owner===2||u.hp<=0) continue;
+      const d=Math.hypot(u.x-b.x,u.y-b.y); if(d<bd){bd=d;killer=u.owner;}
+    }
+    const p=G.players[killer];
+    for(const k in BAND_BONUS) p.res[k]=Math.min(storageCap(killer), p.res[k]+BAND_BONUS[k]);
+    floaty(b.x,b.y-56,'Лагерь разбойников зачищен!','#ffd77a');
+    floaty(b.x,b.y-34,'+150🪵 +120🪨 +80⛏ +120🍞','#b6ff9b');
+    // Награда приходит к ПОБЕДИТЕЛЮ ДОМОЙ, а не остаётся в центре добычей для врага
+    const k=b0(killer);
+    if(k){
+      const ring2=[[0,-1],[1,0],[0,1],[-1,0]];
+      for(let i=0;i<FREE_SQUAD.length;i++){
+        const u=addUnit(killer,FREE_SQUAD[i],k.tx+ring2[i][0],k.ty+ring2[i][1],k);
+        u.order={kind:'idle'};
+      }
+      floaty(k.x,k.y-40,'+ тяжёлый отряд!','#b6ff9b');
+    }
+    return;
+  }
+  // поведение охраны: aggro в радиусе лагеря; домой страж возвращается по СОБСТВЕННОМУ
+  // удалению от поста (иначе его утаскивают за целью через всю карту)
+  for(const id of b.guardIds){
+    const u=G.unitsById[id]; if(!u||u.hp<=0) continue;
+    u._aggro=(u._aggro||0)-dt;
+    u._swCd=Math.max(0,(u._swCd||0)-dt);   // кулдаун смены цели «отвечай обидчику»
+    const def=UNIT[u.type];
+    const o=u.order;
+    if(o.kind==='guard'){
+      if(u._aggro>0) continue;
+      const rT=(def.range>0?def.range:3)*TILEPX;
+      let tgt=null,tbd=1e18;
+      for(const e of G.units){
+        if(e.owner===2||e.hp<=0||e.garrisonB) continue;
+        const dc=Math.hypot(e.x-b.x,e.y-b.y);
+        if(dc>BAND_TOWER_R*TILEPX) continue;          // засада только у лагеря
+        const d=Math.hypot(u.x-e.x,u.y-e.y); if(d<rT&&d<tbd){tbd=d;tgt=e;}
+      }
+      if(tgt){ u.order={kind:'attack', tid:tgt.id}; u.target=tgt; u.path=null; u.needsPath=true; }
+    } else if(o.kind==='attack'){
+      const t=u.target;
+      const lost=!t||t.hp<=0||(!G.unitsById[t.id]&&!G.buildingsById[t.id]);
+      const px=u._post?u._post[0]:b.tx, py=u._post?u._post[1]:b.ty;
+      const drift=Math.hypot(u.x-px,u.y-py);
+      if(lost||drift>9*TILEPX){
+        u.order={kind:'guard', hx:px, hy:py, radius:(def.range>0?5:2.5)};
+        u.target=null; u.path=null; u.needsPath=true; u._aggro=4;
+      }
+    } else {
+      // после гибели цели unitTick оставляет 'idle' — страж обязан вернуться на пост
+      const px=u._post?u._post[0]:b.tx, py=u._post?u._post[1]:b.ty;
+      u.order={kind:'guard', hx:px, hy:py, radius:(def.range>0?5:2.5)};
+      u.target=null; u.path=null; u.needsPath=true;
+    }
+  }
+}
+
+/* ================= КУЗНИЦА: апгрейды =================
+   blade   1–3: +20% урона пехоты (копейщик/лучник/мечник — осадные НЕ трогает)
+   tools   1   : +25% скорости добычи дерева и камня (железо — нет)
+   masonry 1   : +30% maxHp ВСЕХ стен и башен (включая уже построенные)     */
+const UPGRADES = {
+  blade:  {name:'Закалка клинков', max:3, cost:l=>({i:60+l*40,f:40+l*20}),   desc:l=>`+${(l+1)*20}% урона пехоте`},
+  tools:  {name:'Топоры и кирки',  max:1, cost:()=>({w:80,i:40}),           desc:()=>'+25% добычи дерева/камня'},
+  masonry:{name:'Каменная кладка', max:1, cost:()=>({s:120}),               desc:()=>'+30% HP стен и башен'},
+};
+const INFANTRY={spearman:1,archer:1,swordsman:1};
+function upgradeInfo(pid,key){
+  const def=UPGRADES[key]; const lv=(G.up[pid]||{})[key]||0;
+  if(!def||lv>=def.max) return {ok:false,lv,maxed:true,cost:null};
+  return {ok:canAfford(pid,def.cost(lv)), lv, maxed:false, cost:def.cost(lv)};
+}
+function applyUpgrade(pid,key){
+  const inf=upgradeInfo(pid,key);
+  if(!inf.ok||inf.maxed) return false;
+  payCost(pid,UPGRADES[key].cost(inf.lv));
+  G.up[pid][key]=inf.lv+1;
+  if(key==='masonry'){
+    // «Каменная кладка» действует и на уже стоящие укрепления: +30% к текущему запасу,
+    // и починка сразу поднимает HP (иначе покупать на повреждённой невыгодно)
+    for(const bb of G.buildings) if(bb.owner===pid&&(bb.type==='wall'||bb.type==='tower')){
+      bb.maxHp=BUILD[bb.type].hp*1.3; bb.hp=Math.min(bb.maxHp,bb.hp+BUILD[bb.type].hp*0.3);
+    }
+  }
+  return true;
+}
+function peasantTick(u, dt, famine){
+  const speed=UNIT.peasant.speed*(famine?0.7:1);
+  const o=u.order;
+  // ------- работа на здании с рабочими слотами (ферма) -------
+  if(o.kind==='work'){
+    const b=G.buildingsById[u.jobB];
+    if(!b||!BUILD[b.type].workers){ assignWorker(u); return; }
+    const c=buildingCenter(b); const d=Math.hypot(u.x-c.x,u.y-c.y);
+    if(d<TILEPX*1.6){   // здание блокирует свои тайлы — путь заканчивается на соседнем
+      u.anim=(Math.floor(u.animT*3)%2===0)?3:4; u.moving=false;
+      u.workT-=dt;
+      if(u.workT<=0){
+        const bdef=BUILD[b.type];
+        u.workT=bdef.period*(famine?2:1);
+        if(!u.carry) u.carry={res:bdef.res, amt:0};
+        u.carry.amt+=bdef.rate;      // пашня не истощается
+        if(u.carry.amt>=bdef.rate*3) beginDeliver(u);   // партия из 3 урожаев
+      }
+      return;
+    }
+    if(u.needsPath||u.pathTimer<=0||!u.path) ensurePath(u);
+    stepAlong(u,dt,speed); return;
+  }
+  // ------- ремонт своего повреждённого здания -------
+  if(o.kind==='repair'){
+    const b=G.buildingsById[o.bid];
+    if(!b||b.hp<=0){ repairBackToJob(u); return; }
+    if(b.hp>=b.maxHp){ repairBackToJob(u); return; }   // починено — к прежней работе
+    const c=buildingCenter(b); const d=Math.hypot(u.x-c.x,u.y-c.y);
+    const atDoor=(!u.path||!u.path.length)&&d<TILEPX*(b.fp===2?4.2:2.8);
+    if(d<TILEPX*(b.fp===2?3.0:1.6)||atDoor){
+      u.anim=(Math.floor(u.animT*3)%2===0)?3:4; u.moving=false;   // кадры «молот»
+      if(Math.abs(c.x-u.x)>3) u.facing=c.x<u.x?-1:1;
+      // ремонт платный: ресурсы списываются пропорционально восстановленному HP
+      const got=payRepair(b, REPAIR_RATE*dt);
+      if(got>0){
+        b.hp=Math.min(b.maxHp, b.hp+got); u._repStall=0;
+        u.workT-=dt;
+        if(u.workT<=0){ u.workT=1; floaty(c.x,c.y-26,'+ремонт','#8be08b'); }
+      } else {
+        // ресурсов не хватает — предупреждаем и через 4с прекращаем бесполезный труд
+        u._repStall=(u._repStall||0)+dt;
+        u.workT-=dt;
+        if(u.workT<=0){ u.workT=1; floaty(c.x,c.y-26,'Нужны ресурсы!','#ff9a4a'); }
+        if(u._repStall>4) repairBackToJob(u);
+      }
+      return;
+    }
+    if(u.needsPath||u.pathTimer<=0||!u.path) ensurePath(u);
+    stepAlong(u,dt,speed); return;
+  }
+  // ------- добыча из конкретного тайла-месторождения -------
+  if(o.kind==='gather'){
+    const ti=o.ti;
+    if(G.map[ti]!==o.terrain || G.deposit[ti]<=0){
+      // тайл выработан: ищем живой рядом того же типа, иначе — общая пересборка
+      const alt=findGatherTile(u.owner,o.terrain,u.x,u.y,10);
+      if(alt>=0){ o.ti=alt; u.path=null; u.needsPath=true; return; }
+      assignWorker(u); return;
+    }
+    const tp=tileToPx(ti%MAP,(ti/MAP)|0); const cx=tp.x, cyy=tp.y+TH/2;
+    const d=Math.hypot(u.x-cx,u.y-cyy);
+    // лес/горы непроходимы: крестьянин встаёт на соседний тайл — радиус покрывает соседний ромб
+    if(d<TILEPX*1.75){
+      const gdef=GATHER_DEF[o.terrain];
+      u.anim=(Math.floor(u.animT*(gdef.period<4?3:2.4))%2===0)?3:4; u.moving=false;
+      u.workT-=dt;
+      if(u.workT<=0){
+        // «Усиленные топоры и кирки»: +25% к добыче дерева/камня (железо — нет)
+        const toolMul=(o.terrain===TERRAIN.FOREST||o.terrain===TERRAIN.ROCK)?1+0.25*(G.up[u.owner].tools||0):1;
+        u.workT=gdef.period/toolMul*(famine?2:1);
+        const got=drainTile(ti,gdef.rate);   // ровно столько, сколько осталось в тайле
+        if(got<=0){ const alt=findGatherTile(u.owner,o.terrain,u.x,u.y,10);
+          if(alt>=0){ o.ti=alt; u.path=null; u.needsPath=true; } else assignWorker(u); return; }
+        if(!u.carry) u.carry={res:gdef.res, amt:0};
+        u.carry.amt+=got;
+        if(u.carry.amt>=gdef.rate*3){ u._back={kind:'gather', ti:o.ti, terrain:o.terrain}; beginDeliver(u); }
+      }
+      return;
+    }
+    if(u.needsPath||u.pathTimer<=0||!u.path) ensurePath(u);
+    stepAlong(u,dt,speed); return;
+  }
+  // ------- ждём, пока не построят шахту (камень/железо без рудника не сдать) -------
+  if(o.kind==='hold'){
+    if(!u.carry){ backToJob(u); return; }
+    u.anim='idle';
+    const s=dropFor(u,u.carry.res);
+    if(s){ u._store=s.id; u.order={kind:'deliver'}; u.path=null; u.needsPath=true; }
+    return;
+  }
+  // ------- доставка на склад (лесопилка/амбар/донжон/шахта) -------
+  if(o.kind==='deliver'){
+    const s=G.buildingsById[u._store];
+    if(!s||!u.carry){ if(u.carry)u.carry=null; backToJob(u); return; }
+    const c=buildingCenter(s); const d=Math.hypot(u.x-c.x,u.y-c.y);
+    // путь не входит в блокированное здание (донжон 2x2): пустой путь == у склада
+    const atDoor=(!u.path||!u.path.length)&&d<TILEPX*3.6;
+    if(d<TILEPX*1.6||atDoor){
+      addResource(u.owner,u.carry.res,u.carry.amt); floaty(c.x,c.y-18,'+'+Math.round(u.carry.amt),'#b6ff9b');
+      u.carry=null; u.workT=0; backToJob(u);
+      return;
+    }
+    if(u.needsPath||u.pathTimer<=0||!u.path) ensurePath(u);
+    stepAlong(u,dt,speed); return;
+  }
+  // приказ атаки для крестьянина: преследовать и бить в ближнем бою
+  if(o.kind==='attack'){
+    if(!u.target||u.target.hp<=0){ u.target=null; assignWorker(u); return; }
+    const c=entCenter(u.target); const d=Math.hypot(u.x-c.x,u.y-c.y);
+    if(inRangeAttack(u,u.target).ok){
+      u.anim='attack'; u.carry=null;
+      if(Math.abs(c.x-u.x)>3) u.facing=c.x<u.x?-1:1;
+      if(u.atkCd<=0){ u.atkCd=UNIT.peasant.as; applyHit('peasant',u.owner,u.target,false,u); }
+      return;
+    }
+    if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u);
+    if(!u.path||!u.path.length){ u.pathTimer=0.5; }
+    stepAlong(u,dt,speed); return;
+  }
+  // ОТВЕТ НА АТАКУ: крестьянин бьёт обидчика, а закончив — возвращается
+  // ровно к той же работе (тайл добычи/ферма/доставка), в которую его поставили
+  if(o.kind==='defend'){
+    const back=()=>{
+      const b=u._retalBack; u._retalBack=null; u.target=null;
+      if(b&&b.kind==='gather'&&G.map[b.ti]===b.terrain&&G.deposit[b.ti]>0){ u.order=b; }
+      else if(b&&b.kind==='repair'&&G.buildingsById[b.bid]&&G.buildingsById[b.bid].hp<G.buildingsById[b.bid].maxHp){ u.order=b; }
+      else if(b&&b.kind==='deliver'&&u.carry&&G.buildingsById[u._store]){ u.order={kind:'deliver'}; }
+      else if(b&&b.kind==='work'&&G.buildingsById[u.jobB]&&BUILD[G.buildingsById[u.jobB].type].workers){ u.order={kind:'work'}; }
+      else assignWorker(u);
+      u.path=null; u.needsPath=true;
+    };
+    const t=G.unitsById[o.tid];
+    if(!t||t.hp<=0||t.garrisonB){ back(); return; }
+    const c=entCenter(t); const d=Math.hypot(u.x-c.x,u.y-c.y);
+    if(d>TILEPX*14){ back(); return; }            // не убегаем за врагом через всю карту
+    if(inRangeAttack(u,t).ok){
+      u.anim='attack';
+      if(Math.abs(c.x-u.x)>3) u.facing=c.x<u.x?-1:1;
+      if(u.atkCd<=0){ u.atkCd=UNIT.peasant.as; applyHit('peasant',u.owner,t,false,u); }
+      return;
+    }
+    u.target=t;
+    if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u);
+    if(!u.path||!u.path.length){ u.pathTimer=0.5; }
+    stepAlong(u,dt,speed); return;
+  }
+  // move / idle
+  if(o.kind==='move'){ if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u); if(stepAlong(u,dt,speed)) u.order={kind:'idle'}; return; }
+  u.anim='idle';
+}
+
+/* ---------- боевые юниты ---------- */
+function findNearestEnemyUnit(u, rTiles){
+  let best=null,bd=1e18; const r=rTiles*TILEPX;
+  for(const e of G.units){
+    if(e.owner===u.owner||e.hp<=0||e.garrisonB) continue;   // гарнизон невидим
+    if(e.flying && !(UNIT[u.type].range>0)) continue;       // ближним воздух не цель; лучники автоцелью достают дракона
+    const d=Math.hypot(u.x-e.x,u.y-e.y);
+    if(d<r&&d<bd){bd=d;best=e;}
+  }
+  return best;
+}
+function findNearestEnemyBuilding(u, rTiles){
+  let best=null,bd=1e18; const r=rTiles*TILEPX;
+  for(const b of G.buildings){
+    if(b.owner===u.owner) continue;
+    const c=buildingCenter(b); const d=Math.hypot(u.x-c.x,u.y-c.y);
+    if(d<r&&d<bd){bd=d;best=b;}
+  }
+  return best;
+}
+// цель для attack-move по приоритету: 1) воины 2) боевые башни 3) крестьяне 4) прочие здания
+function pickAttackTarget(u, rUnits, rBuild){
+  let war=null,warD=1e18, pes=null,pesD=1e18, tow=null,towD=1e18, bld=null,bldD=1e18;
+  const ru=rUnits*TILEPX, rb=rBuild*TILEPX;
+  for(const e of G.units){
+    if(e.owner===u.owner||e.hp<=0||e.garrisonB) continue;
+    if(e.flying && !(UNIT[u.type].range>0)) continue;   // ближним воздух не цель (дракон — только для лучников/катапульт)
+    const d=Math.hypot(u.x-e.x,u.y-e.y);
+    if(d>ru) continue;
+    if(e.type==='peasant'){ if(d<pesD){pesD=d;pes=e;} }
+    else if(d<warD){warD=d;war=e;}   // разбойники (owner=2) — тоже «воин»: attack-move зачищает лагерь за награду
+  }
+  for(const b of G.buildings){
+    if(b.owner===u.owner) continue;
+    const c=buildingCenter(b); const d=Math.hypot(u.x-c.x,u.y-c.y);
+    if(d>rb) continue;
+    if(b.type==='tower'){ if(d<towD){towD=d;tow=b;} }
+    else if(d<bldD){bldD=d;bld=b;}
+  }
+  return war||tow||pes||bld;
+}
+function inRangeAttack(u, tgt){
+  const def=UNIT[u.type];
+  if(isBuilding(tgt)){
+    // дистанция до «блокирующего прямоугольника» здания (донжон — с кольцом +1),
+    // иначе изометрический центр 2×2 недостижим для осадных у стен
+    const pad=tgt.type==='keep'?1:0;
+    const s=uTile(u); const rt=def.range>0?def.range:1;
+    const x0=tgt.tx-pad-rt-0.5, x1=tgt.tx+tgt.fp+pad+rt-0.5;
+    const y0=tgt.ty-pad-rt-0.5, y1=tgt.ty+tgt.fp+pad+rt-0.5;
+    const cx=clamp(s.x,x0,x1), cy=clamp(s.y,y0,y1);
+    // стойка вплотную к блокирующему кольцу (дистанция до границы ~0.7 тайла) уже «в радиусе»
+    const ok=Math.hypot(s.x-cx,s.y-cy)<=0.75;
+    const c=entCenter(tgt);
+    return {d:Math.hypot(u.x-c.x,u.y-c.y), ok};
+  }
+  const c=entCenter(tgt);
+  const d=Math.hypot(u.x-c.x,u.y-c.y);
+  const rad = def.range>0 ? def.range*TILEPX : TILEPX*0.9;
+  return {d, ok:d<=rad+6};
+}
+function combatTick(u, dt, famine){
+  const def=UNIT[u.type];
+  const speed=def.speed*(famine?0.7:1);
+  let o=u.order;
+
+  // лучник в башне: стоит в невидимом гарнизоне, стреляет через buildingTick башни
+  if(o.kind==='garrison'){
+    const b=G.buildingsById[o.bid];
+    if(!b||b.type!=='tower'||b.owner!==u.owner||towerGarrison(b)>(BUILD[b.type].garrisonMax||0)){ u.garrisonB=null; u.order={kind:'idle'}; u.path=null; u.needsPath=true; return; }
+    u.anim='idle'; return;
+  }
+
+  // ОХРАНА лагеря: стоит на посту; aggro задаёт banditCampTick. После отрыва —
+  // возвращается к посту (иначе расходится по карте и лагерь «пустеет»)
+  if(o.kind==='guard'){
+    const c=tileToPx(o.hx,o.hy);
+    if(Math.hypot(u.x-c.x,u.y-c.y)>6){
+      if(u.needsPath||u.pathTimer<=0||!u.path) ensurePath(u);
+      if(!u.path||!u.path.length){ const p=tileToPx(Math.round(o.hx),Math.round(o.hy)); u.x+=(p.x-u.x)*0.02; u.y+=(p.y-u.y)*0.02; }
+      stepAlong(u,dt,speed); return;
+    }
+    u.anim='idle'; u.moving=false; return;
+  }
+  // attack-move: приоритет целей — воины, боевые башни, крестьяне, потом здания
+  if(o.kind==='amove'){
+    const t=pickAttackTarget(u, def.range>0?def.range:1.4, def.range>0?def.range+2:2.0);
+    if(t){ u.order={kind:'attack', tid:t.id}; u.target=t; u.path=null; u.needsPath=true; o=u.order; }
+  }
+  if(o.kind==='attack'){
+    // цель «потеряна»: умерла ИЛИ здание уже снесено (hp у удалённого здания не обнуляется)
+    if(!u.target||u.target.hp<=0||(!G.unitsById[u.target.id]&&!G.buildingsById[u.target.id])){ u.order={kind:'idle'}; u.target=null; return; }
+    const r=inRangeAttack(u,u.target);
+    if(r.ok){
+      u.anim='attack'; u.moving=false;
+      const c=entCenter(u.target); if(Math.abs(c.x-u.x)>4) u.facing=c.x<u.x?-1:1;
+      if(u.atkCd<=0){ u.atkCd=def.as;
+        if(def.range>0) fireProjectile(u,u.target); else applyHit(u.type,u.owner,u.target,false,u);
+      }
+      return;
+    }
+    if(u.needsPath||u.pathTimer<=0||!u.path) ensurePath(u);
+    if(!u.path||!u.path.length){ u.pathTimer=0.5; }
+    stepAlong(u,dt,speed); return;
+  }
+  if(o.kind==='move'||o.kind==='amove'){ if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u); if(stepAlong(u,dt,speed)) u.order={kind:'idle'}; return; }
+  if(o.kind==='gather'){ if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u); if(stepAlong(u,dt,speed)){u.order={kind:'idle'};} return; }
+  if(o.kind==='patrol'){
+    // перехват ближайшего врага рядом с маршрутом, затем возврат к патрулю
+    if(!u.target || u.target.hp<=0){
+      const t=findNearestEnemyUnit(u, def.range>0?def.range+1:2);
+      if(t){ u.target=t; u.path=null; u.needsPath=true; }
+    }
+    if(u.target && u.target.hp>0){
+      const r=inRangeAttack(u,u.target);
+      if(r.ok){ u.anim='attack'; const c=entCenter(u.target); if(Math.abs(c.x-u.x)>4)u.facing=c.x<u.x?-1:1;
+        if(u.atkCd<=0){ u.atkCd=def.as; if(def.range>0)fireProjectile(u,u.target); else applyHit(u.type,u.owner,u.target,false,u); } return; }
+      if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u);
+      if(!u.path||!u.path.length){ u.target=null; u.pathTimer=0.5; }
+      stepAlong(u,dt,speed); return;
+    }
+    if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u);
+    if(stepAlong(u,dt,speed)){ // дошли до точки — идём обратно
+      o.alt=o.alt?0:1;
+      const s=uTile(u); const path=findPath(s.x,s.y,o.alt?o.bx:o.ax,o.alt?o.by:o.ay,u.owner);
+      u.path=(path&&path.length>1)?path.slice(1):[]; u.needsPath=false;
+    } return;
+  }
+  if(o.kind==='stand'){
+    const t=findNearestEnemyUnit(u, def.range>0?def.range:1.2);
+    if(t){ const r=inRangeAttack(u,t);
+      if(r.ok){ u.anim='attack'; u.moving=false; if(u.atkCd<=0){u.atkCd=def.as; if(def.range>0)fireProjectile(u,t); else applyHit(u.type,u.owner,t,false,u);} return; }
+    }
+    u.anim='idle'; u.moving=false; return;
+  }
+  // idle: автооборона (не для осадных)
+  if(!def.siegeOnly){
+    const t=findNearestEnemyUnit(u, def.range>0?def.range:1.2);
+    if(t){ u.order={kind:'attack', tid:t.id}; u.target=t; u.path=null; u.needsPath=true; return; }
+  }
+  u.anim='idle'; u.moving=false;
+}
+function fireProjectile(u,tgt){
+  const c=entCenter(tgt);
+  const p={x:u.x,y:u.y-14, tgt, owner:u.owner, type:u.type, life:2.5, z:0, scale:1, src:u};
+  if(u.type==='catapult'){
+    // навесной бросок: летит по прямой к цели, но «поднимается» синусом —
+    // визуально имитируется ростом масштаба снаряда 100% -> 160% -> 100%
+    p.arc=true; p.dist0=Math.max(1, Math.hypot(c.x-p.x,c.y-p.y));
+    p.x=u.x; p.y=u.y-30;
+  }
+  G.projs.push(p);
+}
+function projTick(p, dt){
+  p.life-=dt;
+  if(p.life<=0){ p.dead=true; return; }
+  const tgt=p.tgt;
+  if(!tgt||tgt.hp<=0){ p.dead=true; return; }
+  const c=entCenter(tgt); const tx=c.x, ty=c.y-(isBuilding(tgt)?18:6);
+  const dx=tx-p.x, dy=ty-p.y; const d=Math.hypot(dx,dy); const step=PROJ_SPEED*TILEPX*dt;
+  if(d<=step){ p.dead=true; applyHit(p.type,p.owner,tgt,true,p.src);
+    const aoe=UNIT[p.type].aoe;
+    if(aoe){ for(const e of G.units){ if(e===tgt||e.owner===p.owner||e.hp<=0)continue; if(Math.hypot(e.x-tx,e.y-ty)<aoe*TILEPX) applyHit(p.type,p.owner,e,true); } }
+  } else {
+    p.x+=dx/d*step; p.y+=dy/d*step;
+    if(p.arc){
+      const t=clamp(1-d/p.dist0,0,1);           // прогресс перелёта 0..1
+      const lift=Math.sin(Math.PI*t);            // 0 -> 1 -> 0 (парабола)
+      p.z=lift; p.scale=1+0.6*lift;              // 100% -> 160% -> 100%
+    }
+  }
+}
+
+/* ---------- здания ---------- */
+function buildingTick(b, dt){
+  if(!b.built){ b.buildLeft-=dt; if(b.buildLeft<=0){ b.built=true; G.stats[b.owner].built++; if(Game&&Game.sound)Game.sound.click();
+    for(const u of G.units) if(u.type==='peasant'&&u.owner===b.owner&&u.jobB==null&&u.order.kind==='idle') assignWorker(u); } return; }
+  // ворота: приоткрываются, когда к ним подходит свой юнит/крестьянин; врагам ход закрыт
+  // (tilePassable пропускает в ворота только владельца — враг обязан их разрушить)
+  if(b.type==='gate'){
+    const c=buildingCenter(b); const r2=(TILEPX*2.6)*(TILEPX*2.6);
+    let open=false;
+    for(const u of G.units){ if(u.owner!==b.owner||u.hp<=0) continue;
+      if(dist2(u.x,u.y,c.x,c.y)<r2){ open=true; break; } }
+    b.open=open;
+  }
+  // пассивное восстановление тоже платное (те же ресурсы, что и постройка)
+  const plR=G.players[b.owner];
+  if(b.hp<b.maxHp && G.time-b.lastHit>12 && plR && plR.res.f>0){
+    const got=payRepair(b, 5*dt);
+    if(got>0) b.hp=Math.min(b.maxHp,b.hp+got);
+  }
+  if(b.type==='tower'){
+    // без гарнизона башня молчит; каждый лучник в ней — свой выстрел
+    const g=towerGarrison(b);
+    if(g<=0) return;
+    b._cd-=dt; const rng=5*1.3*TILEPX;
+    if(b._cd<=0){ const c=buildingCenter(b); let best=null,bd=1e18;
+      for(const e of G.units){ if(e.owner===b.owner||e.hp<=0||e.garrisonB)continue; const d=Math.hypot(c.x-e.x,c.y-e.y); if(d<rng&&d<bd){bd=d;best=e;} }
+      // башня стреляет: src — сама башня, чтобы «ответка на выстрел» работала и у разбойников
+    if(best){ b._cd=1.5/g; for(let i=0;i<g;i++) G.projs.push({x:c.x+(i?6:-6),y:c.y-46,tgt:best,owner:b.owner,type:'archer',life:2.5,src:b}); }
+    }
+  }
+}
+
+/* ---------- туман войны ---------- */
+function revealCircle(fog,cx,cy,r){
+  const x0=Math.max(0,Math.floor(cx-r)),x1=Math.min(MAP-1,Math.ceil(cx+r));
+  const y0=Math.max(0,Math.floor(cy-r)),y1=Math.min(MAP-1,Math.ceil(cy+r));
+  for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++){ if(dist2(x,y,cx,cy)<=r*r+1) fog[y*MAP+x]=1; }
+}
+function computeFog(pid){
+  const p=G.players[pid]; p.fogVisible.fill(0);
+  for(const b of G.buildings) if(b.owner===pid){ const def=BUILD[b.type]; const t=tileToPx(b.tx+(b.fp-1)/2,b.ty+(b.fp-1)/2); revealCircleOn(p.fogVisible, pxToTile(t.x,t.y).x, pxToTile(t.x,t.y).y, def.vision||5); }
+  for(const u of G.units) if(u.owner===pid){ const t=uTile(u); revealCircleOn(p.fogVisible,t.x,t.y,UNIT[u.type].sight||6); }
+  for(let i=0;i<p.fogExplored.length;i++) if(p.fogVisible[i]) p.fogExplored[i]=1;
+}
+function revealCircleOn(fog,cx,cy,r){
+  const x0=Math.max(0,Math.floor(cx-r)),x1=Math.min(MAP-1,Math.ceil(cx+r));
+  const y0=Math.max(0,Math.floor(cy-r)),y1=Math.min(MAP-1,Math.ceil(cy+r));
+  for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++) if(dist2(x,y,cx,cy)<=r*r+1) fog[y*MAP+x]=1;
+}
+
+/* ---------- экономика ---------- */
+function economyTick(dt){
+  for(const pid of [0,1]){
+    const p=G.players[pid];
+    p.res.f=Math.max(0, p.res.f - totalSouls(pid)*FOOD_PER_UNIT*dt);
+    const famine=p.res.f<=0;
+    // прирост крестьян: голод останавливает, избыток еды (+300) ускоряет в 2 раза.
+    // АВТО — только пока крестьян меньше 10: дальше замок их не производит,
+    // игрок (или бот) «Привлечь крестьянина» в Цитадели — за еду и по времени.
+    p.peasantTimer-=dt*(famine?0:(p.res.f>300?2:1));
+    if(p.peasantTimer<=0 && peasantCount(pid)<AUTO_PEASANT_CAP && totalSouls(pid)+p.trainQ.length < p.popMax && !famine){
+      const k=b0(pid);
+      if(k){
+        // спавн ЗА блокирующим кольцом донжона (art-стены), в сторону центра карты
+        const dir=pid===0?1:-1, cxx=k.tx+(k.fp-1)/2, cyy=k.ty+(k.fp-1)/2;
+        addUnit(pid,'peasant', cxx+dir*(k.fp+0.6+rnd(0,1)), cyy+dir*(k.fp+0.6+rnd(0,1)), k);
+      }
+      p.peasantTimer=PEASANT_INTERVAL;
+    }
+    queueTick(p,dt);
+    // периодический ребаланс: свободные крестьяне идут работать
+    p._rebal=(p._rebal||0)-dt;
+    if(p._rebal<=0){ p._rebal=3;
+      for(const u of G.units) if(u.type==='peasant'&&u.owner===pid&&u.order.kind==='idle'&&!u.jobB) assignWorker(u);
+    }
+  }
+}
+
+/* ---------- боевые заряды / глобальный тик ---------- */
+// Кадры спрайта (5 на лист): 0 = стоит, 1-2 = идёт (цикл), 3-4 = атакует (цикл).
+// Крестьянин «на работе» получает.anim===число (3/4) — машинист машет инструментом.
+function frameOf(u){
+  if(u.flying){
+    // дракон: кадры 0-3 полёт, 4-7 огненное дыхание (цикл дыхания вдвое медленнее)
+    if(u.anim==='attack') return 4+(Math.floor(u.animT*4)%4);
+    return Math.floor(u.animT*4)%4;
+  }
+  if(typeof u.anim==='number') return clamp(u.anim,0,4);
+  if(u.anim==='walk') return 1+(Math.floor(u.animT*5)%2);
+  if(u.anim==='attack') return 3+(Math.floor(u.animT*4)%2);
+  return 0;
+}
+function unitTick(u, dt){
+  const pl=G.players[u.owner]||NEUTRAL;   // нейтралы (owner=2) без экономики — заглушка
+  const famine=pl.res.f<=0;
+  u.animT+=dt; u.atkCd-=dt; u.pathTimer-=dt;
+  // ДРАКОН: полёт по прямой игнорирует местность, стены и расталкивание
+  if(u.flying){ dragonTick(u,dt); u.frame=frameOf(u); return; }
+  // регенерация людей: +1 HP за 10 секунд (до полного здоровья)
+  if(u.hp>0 && u.hp<u.maxHp) u.hp=Math.min(u.maxHp, u.hp+0.1*dt);
+  if(u.type==='peasant') peasantTick(u,dt,famine); else combatTick(u,dt,famine);
+  u.frame=frameOf(u);
+  if(u.garrisonB) return;   // лучники в башне не участвуют в расталкивании (они «внутри»)
+  // расталкивание: сильнее прежнего + перпендикулярный «разъезд», чтобы встречные
+  // потоки расходились за пару тиков и не складывались в затор-клин
+  const sep=UNIT[u.type].sel+6;
+  let vx=0,vy=0;
+  for(const e of G.units){
+    if(e===u||e.hp<=0) continue;
+    const dx=u.x-e.x, dy=(u.y-e.y)*2;      // экранный Y — это «глубина»: жёстче расталкиваем по X
+    const d2=dx*dx+dy*dy;
+    if(d2<0.001||d2>=sep*sep) continue;
+    const d=Math.sqrt(d2), w=1-d/sep, inv=1/d;
+    vx+=dx*inv*w; vy+=dy*inv*w*0.35;
+    if(e.owner===u.owner){                 // своим добавляем боковой сдвиг — встречные расходятся, а не таранят
+      const lane=(u.id&1)?1:-1;
+      vx+=-dy*inv*w*0.4*lane; vy+=dx*inv*w*0.14*lane;
+    }
+  }
+  if(vx||vy){
+    const k=sep*0.45;
+    const nx=clamp(u.x+vx*k,-2050,2050), ny=clamp(u.y+vy*k,-60,2100);
+    // не вталкивать в здания: если новая клетка занята — только вдоль свободной оси
+    const t=pxToTile(nx,ny);
+    if(tilePassable(Math.round(t.x),Math.round(t.y),u.owner)){ u.x=nx; u.y=ny; }
+    else {
+      const tx=pxToTile(nx,u.y), ty=pxToTile(u.x,ny);
+      if(tilePassable(Math.round(tx.x),Math.round(tx.y),u.owner)) u.x=nx;
+      else if(tilePassable(Math.round(ty.x),Math.round(ty.y),u.owner)) u.y=ny;
+    }
+  }
+}
+function simTick(dt){
+  if(G.over) return;
+  G.time+=dt;
+  economyTick(dt);
+  ruinsTick(dt);
+  banditCampTick(dt);
+  dragonEventTick(dt);
+  for(const b of G.buildings) buildingTick(b,dt);
+  const snap=G.units.slice(); for(const u of snap) if(G.unitsById[u.id]) unitTick(u,dt);
+  for(const p of G.projs) projTick(p,dt);
+  G.projs=G.projs.filter(p=>!p.dead);
+  for(const f of G.floaties) f.life-=dt;
+  G.floaties=G.floaties.filter(f=>f.life>0);
+  computeFog(0); computeFog(1);
+  updateBot(dt);
+}

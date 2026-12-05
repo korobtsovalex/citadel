@@ -1,0 +1,393 @@
+'use strict';
+/* ================= MAIN: загрузка, игровой цикл, ввод ================= */
+
+const Game = {
+  assets:{}, cam:{x:0,y:0,zoom:2}, sel:[], buildMode:null, activeTab:'econ',
+  difficulty:'easy', running:false, paused:false, mapSize:'medium', drag:null, hoverTile:null,
+  pendingCmd:null, keys:{}, sound:null, lastFrame:0, wallRot:0,
+};
+
+/* ---------- звук (WebAudio, без файлов) ---------- */
+function makeSound(){
+  let ac=null;
+  const ctx=()=>{ if(!ac){ try{ac=new (window.AudioContext||window.webkitAudioContext)();}catch(e){} } return ac; };
+  function blip(freq,dur,type,vol){ const a=ctx(); if(!a) return;
+    const o=a.createOscillator(), g=a.createGain();
+    o.type=type||'square'; o.frequency.value=freq; g.gain.value=vol||0.05;
+    o.connect(g); g.connect(a.destination); o.start();
+    g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime+dur);
+    o.stop(a.currentTime+dur+0.02);
+  }
+  return {
+    resume(){ const a=ctx(); if(a&&a.state==='suspended')a.resume(); },
+    click(){ blip(520,0.07,'square',0.04); },
+    place(){ blip(300,0.12,'triangle',0.06); },
+    boom(){ blip(90,0.35,'sawtooth',0.08); blip(60,0.4,'square',0.05); },
+    roar(){   // низкий «рёв дракона»: глиссандирующая пила + саб-тон
+      const a=ctx(); if(!a) return;
+      const t=a.currentTime;
+      const o=a.createOscillator(), g=a.createGain();
+      o.type='sawtooth'; o.frequency.setValueAtTime(180,t); o.frequency.exponentialRampToValueAtTime(60,t+0.7);
+      g.gain.setValueAtTime(0.11,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.9);
+      o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+0.95);
+      const o2=a.createOscillator(), g2=a.createGain();
+      o2.type='sine'; o2.frequency.setValueAtTime(70,t); o2.frequency.exponentialRampToValueAtTime(40,t+0.8);
+      g2.gain.setValueAtTime(0.14,t); g2.gain.exponentialRampToValueAtTime(0.0001,t+1);
+      o2.connect(g2); g2.connect(a.destination); o2.start(t); o2.stop(t+1.05);
+    },
+  };
+}
+
+/* ---------- загрузка изображений ---------- */
+function loadImages(){
+  const keys=Object.keys(MANIFEST);
+  const jobs=[];
+  for(const k of keys){
+    const entry=MANIFEST[k];
+    if(entry.frames){
+      for(const f of entry.frames){
+        jobs.push(loadOne(f.file));
+      }
+    } else jobs.push(loadOne(k+'.png'));
+  }
+  return Promise.all(jobs);
+}
+function loadOne(file){
+  return new Promise(res=>{
+    const im=new Image();
+    im.onload=()=>{ Game.assets[file.replace(/\.png$/,'')]=im; res(); };
+    im.onerror=()=>{ console.warn('not loaded',file); res(); };
+    im.src='assets/'+file;
+  });
+}
+
+/* ---------- старт матча ---------- */
+function newGame(diff){
+  Game.difficulty=diff;
+  setMapSize(Game.mapSize||'medium');   // размер выбран на стартовом экране
+  const map=genMap();
+  G=makeGame(map);
+  // стартовые базы
+  G.keep0=addBuilding(0,'keep',P0_BASE[0],P0_BASE[1]);
+  G.keep1=addBuilding(1,'keep',P1_BASE[0],P1_BASE[1]);
+  // стартовые крестьяне — за блокирующим кольцом донжона
+  for(let i=0;i<5;i++){ const u0=addUnit(0,'peasant',P0_BASE[0]+3+rnd(0,1.4),P0_BASE[1]+3+rnd(0,1.4),G.keep0); assignWorker(u0); }
+  for(let i=0;i<5;i++){ const u1=addUnit(1,'peasant',P1_BASE[0]-1-rnd(0,1.4),P1_BASE[1]-1-rnd(0,1.4),G.keep1); assignWorker(u1); }
+  // нейтральные цели карты: древняя каменоломня и лагерь разбойников (в центре)
+  placeRuins();
+  placeBanditCamp();
+  // стартовые здания бота чуть позже появятся по его логике
+  Game.sel=[]; Game.buildMode=null; Game.pendingCmd=null;
+  botApplyDifficulty(diff);
+  computeFog(0); computeFog(1);
+  // камера на базу игрока
+  const c=buildingCenter(G.keep0); Game.cam.x=c.x; Game.cam.y=c.y-40; Game.cam.zoom=2;   // стартуем крупнее
+  bakeGround();
+  Game.running=true;
+  refreshUI();
+}
+
+/* ---------- игровой цикл ---------- */
+let simAccum=0;
+const TICK=1/30;      // 30 тик/сек симуляция
+function frame(ts){
+  requestAnimationFrame(frame);
+  if(!Game.lastFrame) Game.lastFrame=ts;
+  let dt=(ts-Game.lastFrame)/1000; Game.lastFrame=ts;
+  if(dt>0.1) dt=0.1;
+  if(Game.running && !Game.paused && G && !G.over){
+    handleKeys(dt);
+    simAccum+=dt;
+    let guard=0;
+    while(simAccum>=TICK && guard++<6){ simTick(TICK); simAccum-=TICK; }
+    if(G.over) onGameOver();
+  }
+  if(G) render();
+  if(G && Game.running){
+    Game._uiAcc=(Game._uiAcc||0)+dt;
+    if(Game._uiAcc>0.25){ Game._uiAcc=0; refreshUI(); }
+  }
+}
+
+/* ---------- камера / клавиши ---------- */
+function handleKeys(dt){
+  const s=680*dt/Game.cam.zoom;
+  if(Game.keys.w||Game.keys.arrowup) Game.cam.y-=s;
+  if(Game.keys.s||Game.keys.arrowdown) Game.cam.y+=s;
+  if(Game.keys.a||Game.keys.arrowleft) Game.cam.x-=s;
+  if(Game.keys.d||Game.keys.arrowright) Game.cam.x+=s;
+  // границы камеры под размер карты: ромб MAP×MAP тянется x∈[-MAP*TW/2, MAP*TW/2], y∈[0, MAP*TW]
+  const cxm=MAP*TW/2+300, cym=MAP*TH+300;
+  Game.cam.x=clamp(Game.cam.x,-cxm,cxm); Game.cam.y=clamp(Game.cam.y,-300,cym);
+}
+
+/* ---------- конец матча ---------- */
+function onGameOver(){
+  Game.running=false;
+  const win=G.winner===0;
+  document.getElementById('endTitle').textContent=win?'ПОБЕДА':'ПОРАЖЕНИЕ';
+  document.getElementById('endTitle').style.color=win?'#8be08b':'#ff7a6b';
+  const s=G.stats[0];
+  document.getElementById('endStats').innerHTML=
+    `Время матча: <b>${fmtTime(G.time)}</b><br>`+
+    `Построено зданий: <b>${s.built}</b><br>`+
+    `Уничтожено врагов: <b>${s.killed}</b><br>`+
+    `Потери: <b>${s.lost}</b><br>`+
+    `Армия на конец: <b>${armyCount(0)}</b> против <b>${armyCount(1)}</b>`;
+  document.getElementById('endScreen').classList.remove('hidden');
+}
+function fmtTime(t){ t=Math.floor(t); return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0'); }
+
+/* ---------- пауза (Esc) ---------- */
+function togglePause(force){
+  const want = force!==undefined ? force : !Game.paused;
+  Game.paused = want;
+  const el=document.getElementById('pauseScreen');
+  if(want){
+    const p=G.players[0], el0=el;
+    document.getElementById('pauseStats').innerHTML=
+      `В бою: <b>${fmtTime(G.time)}</b> · Карта: <b>${Game.mapSize==='big'?'большая':Game.mapSize==='small'?'маленькая':'средняя'}</b><br>`+
+      `🪵 <b>${Math.floor(p.res.w)}</b> · 🪨 <b>${Math.floor(p.res.s)}</b> · ⛏ <b>${Math.floor(p.res.i)}</b> · 🍞 <b>${Math.floor(p.res.f)}</b><br>`+
+      `Армия: <b>${armyCount(0)}</b> · Уничтожено врагов: <b>${G.stats[0].killed}</b>`;
+    el0.classList.remove('hidden');
+  } else el.classList.add('hidden');
+}
+
+/* ---------- мышь ---------- */
+function initInput(){
+  const cv=document.getElementById('world');
+
+  cv.addEventListener('contextmenu', e=>e.preventDefault());
+
+  cv.addEventListener('mousedown', e=>{
+    if(!Game.running) return;
+    Game.sound && Game.sound.resume();
+    if(e.button===0){ // ЛКМ
+      const r=cv.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top;
+      if(Game.pendingCmd==='patrol'){ doPatrol(mx,my); return; }
+      if(Game.buildMode){
+        const t=screenToTile(mx,my);
+        const b=tryPlace(0,Game.buildMode,t.tx,t.ty);
+        if(b && (e.shiftKey===false)) { /* удерживать режим для серии по Shift */ Game.buildMode=null; }
+        refreshUI();
+        return;
+      }
+      Game.drag={x0:mx,y0:my,x1:mx,y1:my, added:e.shiftKey};
+    }
+  });
+  cv.addEventListener('mousemove', e=>{
+    if(!G) return;
+    const r=cv.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top;
+    const t=screenToTile(mx,my);
+    Game.hoverTile=(t.tx>=0&&t.ty>=0&&t.tx<MAP&&t.ty<MAP)?{tx:t.tx,ty:t.ty}:null;
+    if(Game.drag){ Game.drag.x1=mx; Game.drag.y1=my; }
+  });
+  window.addEventListener('mouseup', e=>{
+    if(e.button!==0) return;
+    if(Game.drag){
+      const d=Game.drag; Game.drag=null;
+      const r=cv.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top;
+      if(Math.abs(d.x1-d.x0)<6 && Math.abs(d.y1-d.y0)<6) pickSingle(mx,my,d.added);
+      else boxSelect(d, e.shiftKey);
+      refreshUI();
+    }
+  });
+
+  cv.addEventListener('wheel', e=>{
+    e.preventDefault();
+    const f=e.deltaY<0?1.1:0.9;
+    Game.cam.zoom=clamp(Game.cam.zoom*f,0.55,2.2);
+  }, {passive:false});
+
+  // ПКМ — приказ
+  cv.addEventListener('mousedown', e=>{
+    if(!Game.running) return;
+    if(e.button===2){
+      e.preventDefault();
+      issueCommand(e);
+    }
+  });
+
+  // мини-карта
+  const mm=document.getElementById('minimap');
+  let mmDrag=false;
+  const mmJump=ev=>{
+    const r=mm.getBoundingClientRect();
+    const tx=(ev.clientX-r.left)/r.width*MAP, ty=(ev.clientY-r.top)/r.height*MAP;
+    const w=tileToPx(tx,ty);
+    Game.cam.x=w.x; Game.cam.y=w.y+TH/2;
+  };
+  mm.addEventListener('mousedown', e=>{ mmDrag=true; mmJump(e); });
+  window.addEventListener('mousemove', e=>{ if(mmDrag) mmJump(e); });
+  window.addEventListener('mouseup', ()=>mmDrag=false);
+
+  // клавиатура
+  window.addEventListener('keydown', e=>{
+    const k=e.key.toLowerCase();
+    if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){ Game.keys[k]=true; e.preventDefault(); }
+    if(k==='escape'){
+      if(Game.running){ togglePause(); return; }   // Esc в бою — окно настроек + пауза
+      Game.buildMode=null; Game.pendingCmd=null; refreshUI();
+    }
+    if(k==='f' && !Game.paused && Game.activeTab==='econ'){ Game.buildMode=(Game.buildMode==='farm'?null:'farm'); refreshUI(); }
+    // R — поворот стены/ворот на 90° (в режиме установки — призрак, иначе — выбранную стену)
+    if(k==='r' && !Game.paused){
+      if(Game.buildMode==='wall'||Game.buildMode==='gate'){ Game.wallRot^=1; if(Game.sound)Game.sound.click(); }
+      else { for(const id of Game.sel){ const bb=G.buildingsById[id]; if(bb&&BUILD[bb.type]&&BUILD[bb.type].img2) bb.rot^=1; } }
+    }
+    if(Game.running && !Game.paused){
+      if(k==='1') trySelByType('peasant');
+      if(k==='2') trySelAll('spearman');
+      if(k==='3') trySelAll('archer');
+      if(k==='4') trySelAll('swordsman');
+      if(k==='o' && G && !G.over) summonDragon(0);   // «Налёт»: дракон к моей Цитадели (тест/песочница)
+    }
+  });
+  window.addEventListener('keyup', e=>{ Game.keys[e.key.toLowerCase()]=false; });
+}
+
+function pickSingle(mx,my,add){
+  const w=screenToWorld(mx,my);
+  Game.infoTile=null;
+  // приоритет юниту ближнего к курсору, иначе здание
+  let best=null,bd=1e18;
+  for(const u of G.units){ if(u.garrisonB) continue; const d=dist2(u.x,u.y-14,w.x,w.y); if(d<900&&d<bd){bd=d;best=u;} }
+  if(best && best.owner===0){ Game.sel=add?dedupe(Game.sel.concat([best.id])):[best.id]; return; }
+  const t=screenToTile(mx,my);
+  if(t.tx>=0&&t.ty>=0&&t.tx<MAP&&t.ty<MAP){
+    const bid=G.buildingAt[t.ty*MAP+t.tx];
+    if(bid && G.buildingsById[bid] && G.buildingsById[bid].owner===0){ Game.sel=add?dedupe(Game.sel.concat([bid])):[bid]; return; }
+    // клик по тайлу ресурса: выделенные крестьяне идут на постоянную добычу,
+    // иначе — показать остаток «жизни»
+    const tt=G.map[t.ty*MAP+t.tx];
+    if(tt===TERRAIN.FOREST||tt===TERRAIN.ROCK||tt===TERRAIN.IRON){
+      Game.infoTile={tx:t.tx, ty:t.ty};   // остаток ресурса показываем всегда при клике
+      const selU=Game.sel.map(id=>G.unitsById[id]).filter(u=>u&&u.type==='peasant');
+      if(selU.length && G.deposit[t.ty*MAP+t.tx]>0 && issueGather(selU,t.tx,t.ty)){
+        worldMarker('move', tileToPx(t.tx,t.ty).x, tileToPx(t.tx,t.ty).y+TH/2);
+      }
+      if(Game.sound) Game.sound.click();
+      if(!selU.length && !add) Game.sel=[];
+      return;
+    }
+  }
+  if(!add) Game.sel=[];
+}
+function boxSelect(d,add){
+  const a=screenToTile(Math.min(d.x0,d.x1),Math.min(d.y0,d.y1));
+  const b=screenToTile(Math.max(d.x0,d.x1),Math.max(d.y0,d.y1));
+  const sel=add?Game.sel.slice():[];
+  const w0=screenToWorld(Math.min(d.x0,d.x1),Math.min(d.y0,d.y1));
+  const w1=screenToWorld(Math.max(d.x0,d.x1),Math.max(d.y0,d.y1));
+  let any=false;
+  for(const u of G.units){ if(u.owner!==0)continue; if(u.x>=w0.x&&u.x<=w1.x&&u.y>=w0.y-40&&u.y<=w1.y+10){ sel.push(u.id); any=true; } }
+  if(!any){ // здания
+    const tx0=Math.min(a.tx,b.tx),tx1=Math.max(a.tx,b.tx),ty0=Math.min(a.ty,b.ty),ty1=Math.max(a.ty,b.ty);
+    for(const bb of G.buildings){ if(bb.owner!==0)continue; if(bb.tx>=tx0&&bb.tx<=tx1&&bb.ty>=ty0&&bb.ty<=ty1) sel.push(bb.id); }
+  }
+  Game.sel=dedupe(sel);
+}
+const dedupe=arr=>Array.from(new Set(arr));
+function trySelByType(t){ Game.sel=G.units.filter(u=>u.owner===0&&u.type===t).map(u=>u.id); refreshUI(); }
+function trySelAll(t){ trySelByType(t); }
+
+function issueCommand(e){
+  const selObjs=Game.sel.map(id=>G.buildingsById[id]||G.unitsById[id]).filter(Boolean);
+  if(!selObjs.length) return;
+  const r=document.getElementById('world').getBoundingClientRect();
+  const mx=e.clientX-r.left, my=e.clientY-r.top;
+  const t=screenToTile(mx,my);
+  // цель под курсором?
+  const w=screenToWorld(mx,my);
+  let enemy=null,bd=1e18;
+  for(const u of G.units){ if(u.owner===0)continue; const d=dist2(u.x,u.y-14,w.x,w.y); if(d<1100&&d<bd){bd=d;enemy=u;} }
+  if(!enemy){ if(t.tx>=0&&t.ty>=0&&t.tx<MAP&&t.ty<MAP){ const bid=G.buildingAt[t.ty*MAP+t.tx]; const bb=G.buildingsById[bid]; if(bb&&bb.owner!==0) enemy=bb; } }
+
+  const units=selObjs.filter(o=>o.fp===undefined);
+  // ПКМ лучниками по СВОЕЙ башне — посадить в гарнизон
+  if(!enemy && units.length && t.tx>=0&&t.ty>=0&&t.tx<MAP&&t.ty<MAP){
+    const tb=G.buildingsById[G.buildingAt[t.ty*MAP+t.tx]];
+    if(tb && tb.owner===0 && tb.type==='tower' && tb.built && units.some(u=>u.type==='archer')){
+      if(issueGarrison(units.filter(u=>u.type==='archer'), tb)){
+        worldMarker('move', buildingCenter(tb).x, buildingCenter(tb).y);
+        if(Game.sound) Game.sound.click();
+        refreshUI(); return;
+      }
+    }
+  }
+  if(enemy){
+    // атаковать
+    issueAttackUnits(units, enemy);
+    worldMarker('attack', entCenter(enemy).x, entCenter(enemy).y);
+    if(Game.sound) Game.sound.click();
+    refreshUI(); return;
+  }
+  // ПКМ крестьянами по СВОЕМУ повреждённому зданию — починить (после починки вернутся к работе)
+  if(!e.shiftKey && t.tx>=0&&t.ty>=0&&t.tx<MAP&&t.ty<MAP){
+    const ownB=G.buildingsById[G.buildingAt[t.ty*MAP+t.tx]];
+    const pes=units.filter(u=>u.type==='peasant');
+    if(ownB && ownB.built && ownB.hp<ownB.maxHp && pes.length){
+      issueRepair(pes, ownB);
+      worldMarker('move', buildingCenter(ownB).x, buildingCenter(ownB).y);
+      if(Game.sound) Game.sound.click();
+      refreshUI(); return;
+    }
+  }
+  // ПКМ по живому тайлу ресурса крестьянами — постоянная добыча
+  let gathered=false;
+  if(t.tx>=0&&t.ty>=0&&t.tx<MAP&&t.ty<MAP){
+    const ti=t.ty*MAP+t.tx;
+    const tt=G.map[ti];
+    if((tt===TERRAIN.FOREST||tt===TERRAIN.ROCK||tt===TERRAIN.IRON)&&G.deposit[ti]>0&&units.length)
+      gathered=issueGather(units,t.tx,t.ty);
+  }
+  if(!gathered){
+    issueMove(units, t.tx, t.ty, e.shiftKey); // Shift+ПКМ = attack-move
+    worldMarker('move', tileToPx(t.tx,t.ty).x, tileToPx(t.tx,t.ty).y+TH/2);
+  }
+  refreshUI();
+}
+function doPatrol(mx,my){
+  const t=screenToTile(mx,my);
+  const units=Game.sel.map(id=>G.unitsById[id]).filter(u=>u&&u.fp===undefined);
+  issuePatrol(units, t.tx, t.ty);
+  Game.pendingCmd=null;
+  worldMarker('move', tileToPx(t.tx,t.ty).x, tileToPx(t.tx,t.ty).y+TH/2);
+  refreshUI();
+}
+
+/* ---------- загрузочный экран / старт ---------- */
+function boot(){
+  Game.sound=makeSound();
+  initRender();
+  initInput();
+  // кнопки старта
+  document.querySelectorAll('.diffBtn').forEach(b=>{
+    b.onclick=()=>{ document.querySelectorAll('.diffBtn').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); Game.difficulty=b.dataset.diff; };
+  });
+  // размер карты: маленькая / средняя / большая
+  document.querySelectorAll('[data-size]').forEach(b=>{
+    b.onclick=()=>{ document.querySelectorAll('[data-size]').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); Game.mapSize=b.dataset.size; };
+  });
+  document.getElementById('startBtn').onclick=()=>{
+    Game.sound && Game.sound.resume();
+    document.getElementById('startScreen').classList.add('hidden');
+    Game.paused=false; document.getElementById('pauseScreen').classList.add('hidden');
+    newGame(Game.difficulty);
+  };
+  document.getElementById('restartBtn').onclick=()=>{
+    document.getElementById('endScreen').classList.add('hidden');
+    Game.paused=false; document.getElementById('pauseScreen').classList.add('hidden');
+    document.getElementById('startScreen').classList.remove('hidden');
+  };
+  // окно паузы
+  document.getElementById('resumeBtn').onclick=()=>{ togglePause(false); };
+  document.getElementById('quitBtn').onclick=()=>{
+    if(!G) return;
+    G.over=true; G.winner=1; Game.paused=false;
+    document.getElementById('pauseScreen').classList.add('hidden');
+    onGameOver();
+  };
+  loadImages().then(()=>{ console.log('assets ready'); requestAnimationFrame(frame); });
+}
+window.addEventListener('DOMContentLoaded', boot);

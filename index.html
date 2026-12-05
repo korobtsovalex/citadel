@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Цитадель</title>
+<link rel="icon" type="image/png" sizes="192x192" href="favicon.png">
+<link rel="icon" type="image/x-icon" href="favicon.ico">
+<link rel="stylesheet" href="css/style.css?v=49">
+</head>
+<body>
+<div id="game">
+  <canvas id="world"></canvas>
+
+  <!-- Верхняя панель -->
+  <div id="topbar">
+    <div class="res" title="Дерево"><img src="assets/HUD_wood.png"><span id="rWood">0</span></div>
+    <div class="res" title="Камень"><img src="assets/HUD_stone.png"><span id="rStone">0</span></div>
+    <div class="res" title="Железо"><img src="assets/HUD_iron.png"><span id="rIron">0</span></div>
+    <div class="res" title="Еда"><img src="assets/HUD_food.png"><span id="rFood">0</span></div>
+    <div class="res" title="Население"><img src="assets/HUD_population.png"><span id="rPop">0/10</span></div>
+    <div id="matchTimer">00:00</div>
+    <div id="famineWarn" class="hidden">ГОЛОД: добыча −50%, найм заблокирован</div>
+  </div>
+
+  <!-- Нижняя контекстная панель -->
+  <div id="bottombar">
+    <div id="buildTabs"></div>
+    <div id="buildButtons"></div>
+    <div id="contextPanel"></div>
+  </div>
+
+  <!-- Мини-карта -->
+  <div id="minimapWrap"><canvas id="minimap" width="166" height="166"></canvas></div>
+
+  <!-- Подсказка выделения -->
+  <div id="selInfo" class="hidden"></div>
+
+  <!-- Стартовый экран -->
+  <div id="startScreen" class="overlay">
+    <div class="panelBox">
+      <h1>⚔ ЦИТАДЕЛЬ ⚔</h1>
+      <p class="sub">RTS 1&nbsp;на&nbsp;1 · уничтожьте Донжон противника</p>
+      <div class="diffRow">
+        <button class="diffBtn sel" data-diff="easy">Лёгкий бот</button>
+        <button class="diffBtn" data-diff="normal">Нормальный</button>
+        <button class="diffBtn" data-diff="hard">Сложный</button>
+      </div>
+      <div class="sizeRow">
+        <span class="sizeLbl">Карта:</span>
+        <button class="diffBtn" data-size="small">Маленькая</button>
+        <button class="diffBtn sel" data-size="medium">Средняя</button>
+        <button class="diffBtn" data-size="big">Большая</button>
+      </div>
+      <div class="help">
+        <b>Управление:</b><br>
+        ЛКМ — выделение рамкой / постройка · ПКМ — приказ (движение / атака)<br>
+        WASD / стрелки — камера · колесо — масштаб · Esc — меню/пауза · R — поворот стены · O — вызвать дракона<br>
+        Крестьяне появляются у Донжона и сами идут работать.<br>
+        Ферма строится на плодородной земле, лесопилка — у леса,<br>
+        каменоломня — у скал, рудник — у железной жилы.
+      </div>
+      <button id="startBtn">В БОЙ!</button>
+    </div>
+  </div>
+
+  <!-- Меню паузы (Esc во время боя) -->
+  <div id="pauseScreen" class="overlay hidden">
+    <div class="panelBox">
+      <h1>ПАУЗА</h1>
+      <p class="sub">Игра остановлена</p>
+      <div id="pauseStats"></div>
+      <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
+        <button id="resumeBtn">Продолжить</button>
+        <button id="quitBtn" class="dangerBtn">Сдаться</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Экран конца матча -->
+  <div id="endScreen" class="overlay hidden">
+    <div class="panelBox">
+      <h1 id="endTitle">ПОБЕДА</h1>
+      <div id="endStats"></div>
+      <button id="restartBtn">ИГРАТЬ СНОВА</button>
+    </div>
+  </div>
+</div>
+
+<script src="assets/manifest.js?v=49"></script>
+<script src="js/core.js?v=49"></script>
+<script src="js/sim.js?v=49"></script>
+<script src="js/bot.js?v=49"></script>
+<script src="js/render.js?v=49"></script>
+<script src="js/ui.js?v=49"></script>
+<script src="js/main.js?v=49"></script>
+</body>
+</html>
