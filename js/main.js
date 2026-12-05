@@ -39,29 +39,39 @@ function makeSound(){
 }
 
 /* ---------- загрузка изображений ---------- */
-function loadImages(){
-  const keys=Object.keys(MANIFEST);
-  const jobs=[];
-  for(const k of keys){
-    const entry=MANIFEST[k];
-    if(entry.frames){
-      for(const f of entry.frames){
-        jobs.push(loadOne(f.file));
-      }
-    } else jobs.push(loadOne(k+'.png'));
-  }
-  return Promise.all(jobs);
+const ASSET_LOAD_TIMEOUT_MS=45000;
+const ASSET_LOAD_CONCURRENCY=6;
+
+async function loadImages(files,onProgress){
+  const pending=files.filter(file=>!imgOf(file));
+  let loaded=files.length-pending.length;
+  onProgress(loaded);
+  const workers=Array.from({length:Math.min(pending.length,ASSET_LOAD_CONCURRENCY)},async()=>{
+    while(pending.length){
+      const file=pending.shift();
+      if(await loadOne(file)) onProgress(++loaded);
+    }
+  });
+  await Promise.all(workers);
+  return loaded;
 }
 function loadOne(file){
-  return new Promise(res=>{
+  return new Promise(resolve=>{
     const im=new Image();
-    im.onload=()=>{
-      const key=file.replace(/\.png$/,'');
-      Game.assets[key]=im;
-      if(G && GROUND_ASSETS.includes(key)) G._groundDirty=true;
-      res();
-    };
-    im.onerror=()=>{ console.warn('not loaded',file); res(); };
+    const timeout=setTimeout(()=>finish('истекло время ожидания'),ASSET_LOAD_TIMEOUT_MS);
+    function finish(error){
+      clearTimeout(timeout);
+      im.onload=im.onerror=null;
+      if(error){
+        im.removeAttribute('src');
+        console.warn('[FIX] Не удалось загрузить спрайт',file,error);
+      } else {
+        Game.assets[file.replace(/\.png$/,'')]=im;
+      }
+      resolve(!error);
+    }
+    im.onload=()=>finish();
+    im.onerror=()=>finish('ошибка загрузки');
     im.src='assets/'+file;
   });
 }
@@ -374,7 +384,10 @@ function boot(){
   document.querySelectorAll('[data-size]').forEach(b=>{
     b.onclick=()=>{ document.querySelectorAll('[data-size]').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); Game.mapSize=b.dataset.size; };
   });
-  document.getElementById('startBtn').onclick=()=>{
+  const startBtn=document.getElementById('startBtn');
+  startBtn.disabled=true;
+  startBtn.onclick=()=>{
+    if(startBtn.disabled) return;
     Game.sound && Game.sound.resume();
     document.getElementById('startScreen').classList.add('hidden');
     Game.paused=false; document.getElementById('pauseScreen').classList.add('hidden');
@@ -393,10 +406,34 @@ function boot(){
     document.getElementById('pauseScreen').classList.add('hidden');
     onGameOver();
   };
-  // Первый кадр и симуляция не ждут загрузки спрайтов.
   requestAnimationFrame(frame);
-  loadImages().then(()=>{
-    console.debug('[FIX] Загрузка спрайтов завершена', Object.keys(Game.assets).length);
-  });
+
+  const assetStatus=document.getElementById('assetStatus');
+  const retryBtn=document.getElementById('retryAssetsBtn');
+  const files=Object.entries(MANIFEST).flatMap(([key,entry])=>
+    entry.frames ? entry.frames.map(frame=>frame.file) : [key+'.png']);
+  if(!files.length){
+    assetStatus.textContent='Не удалось загрузить список графики.';
+    retryBtn.hidden=false;
+    retryBtn.onclick=()=>window.location.reload();
+    console.warn('[FIX] Отсутствует список спрайтов');
+    return;
+  }
+  async function preload(){
+    retryBtn.hidden=true;
+    const loaded=await loadImages(files,count=>{
+      assetStatus.textContent=`Загрузка графики: ${count} из ${files.length}`;
+    });
+    if(loaded!==files.length){
+      assetStatus.textContent=`Загружено ${loaded} из ${files.length}. Повторите загрузку.`;
+      retryBtn.hidden=false;
+      return;
+    }
+    assetStatus.textContent='Графика загружена.';
+    startBtn.disabled=false;
+    console.debug('[FIX] Загрузка спрайтов завершена',loaded);
+  }
+  retryBtn.onclick=preload;
+  preload();
 }
 window.addEventListener('DOMContentLoaded', boot);

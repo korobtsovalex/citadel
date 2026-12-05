@@ -5,7 +5,7 @@
 <title>Цитадель</title>
 <link rel="icon" type="image/png" sizes="192x192" href="favicon.png">
 <link rel="icon" type="image/x-icon" href="favicon.ico">
-<link rel="stylesheet" href="css/style.css?v=50">
+<link rel="stylesheet" href="css/style.css?v=51">
 </head>
 <body>
 <div id="game">
@@ -59,7 +59,9 @@
         Ферма строится на плодородной земле, лесопилка — у леса,<br>
         каменоломня — у скал, рудник — у железной жилы.
       </div>
-      <button id="startBtn">В БОЙ!</button>
+      <p id="assetStatus" role="status">Загрузка графики…</p>
+      <button id="startBtn" disabled aria-describedby="assetStatus">В БОЙ!</button>
+      <button id="retryAssetsBtn" hidden>Повторить загрузку</button>
     </div>
   </div>
 
@@ -92,6 +94,6 @@
 <script src="js/bot.js?v=50"></script>
 <script src="js/render.js?v=50"></script>
 <script src="js/ui.js?v=50"></script>
-<script src="js/main.js?v=50"></script>
+<script src="js/main.js?v=51"></script>
 </body>
 </html>

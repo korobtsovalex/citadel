@@ -5,12 +5,13 @@ const assert=require('node:assert/strict');
 const pendingImages = new Map();
 const animationFrames = [];
 let paintedLoadedTerrain = false;
-const src=['assets/manifest.js','js/core.js','js/sim.js','js/bot.js','js/render.js','js/ui.js','js/main.js'].map(f=>fs.readFileSync(f,'utf8')).join('\n;\n');
+const gameSource=['js/core.js','js/sim.js','js/bot.js','js/render.js','js/ui.js','js/main.js'].map(f=>fs.readFileSync(f,'utf8')).join('\n;\n');
+const src=fs.readFileSync('assets/manifest.js','utf8')+'\n;\n'+gameSource;
 function makeCtx(){
   const handler={ get(t,p){
       if(p==='canvas') return {width:2550,height:2400};
       if(p==='drawImage') return function(img){
-        if(img === pendingImages.get('assets/tile_grass.png')) paintedLoadedTerrain = true;
+        if(img?.file === 'assets/tile_grass.png') paintedLoadedTerrain = true;
       };
       if(p==='measureText') return function(){ return {width:20}; };
       if(p==='createLinearGradient') return function(){ return {addColorStop:function(){}}; };
@@ -28,10 +29,11 @@ function makeEl(id){
     getBoundingClientRect(){ return {left:0,top:0,width:1280,height:720}; }, onclick:null };
 }
 const windowObj={ innerWidth:1280, innerHeight:720, addEventListener(){}, devicePixelRatio:1 };
-const sandbox={ console, Math, JSON, Promise, setTimeout,
+const sandbox={ console, Math, JSON, Promise, setTimeout, clearTimeout,
   Image: class {
     constructor(){ this.width=100; this.height=100; }
-    set src(file){ pendingImages.set(file, this); }
+    set src(file){ this.file=file; pendingImages.set(file, this); }
+    removeAttribute(name){ if(name==='src') pendingImages.delete(this.file); }
   },
   requestAnimationFrame(callback){ animationFrames.push(callback); },
   document:{ getElementById(id){ return els[id]||(els[id]=makeEl(id)); }, createElement(){ return makeEl('n'); }, querySelectorAll(){ return []; } },
@@ -40,17 +42,44 @@ sandbox.window=windowObj; windowObj.document=sandbox.document; windowObj.AudioCo
 vm.createContext(sandbox);
 vm.runInContext(src, sandbox, {filename:'all.js'});
 
-vm.runInContext('boot()', sandbox);
-els.startBtn.onclick();
-assert.ok(animationFrames.length, 'Starting a match must schedule a frame while images are pending');
-animationFrames.shift()(1000);
-animationFrames.shift()(1050);
-assert.ok(vm.runInContext('G.time', sandbox) > 0, 'The match timer must advance while images are pending');
-const grass = pendingImages.get('assets/tile_grass.png');
-grass.onload();
-animationFrames.shift()(1100);
-assert.ok(paintedLoadedTerrain, 'The visible ground must pick up a late tile image while other images are pending');
-console.log('match startup with pending images OK');
+async function verifyPreload(){
+  vm.runInContext('boot()', sandbox);
+  const start = els.startBtn;
+  start.onclick();
+  assert.ok(vm.runInContext('G === null', sandbox), 'A match cannot start with pending images');
+  assert.equal(start.disabled, true, 'Start must be disabled during the preload');
+
+  // The first request for the castle fails. Let the rest of the queue settle.
+  const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+  const castle = pendingImages.get('assets/castle.png');
+  assert.ok(castle, 'The castle image must be requested during preload');
+  pendingImages.delete(castle.file);
+  castle.onerror();
+  while(pendingImages.size){
+    const batch = [...pendingImages.values()];
+    pendingImages.clear();
+    for(const image of batch) image.onload();
+    await nextTurn();
+  }
+  assert.equal(start.disabled, true, 'Start must stay disabled after an image fails');
+  assert.equal(els.retryAssetsBtn.hidden, false, 'The player must be able to retry failed images');
+
+  els.retryAssetsBtn.onclick();
+  assert.deepEqual([...pendingImages.keys()], ['assets/castle.png'], 'Retry only the missing image');
+  assert.equal(start.disabled, true, 'Start must stay disabled while retrying');
+  pendingImages.get('assets/castle.png').onload();
+  await nextTurn();
+  assert.equal(start.disabled, false, 'Start must be enabled when all images are loaded');
+  assert.equal(vm.runInContext('G', sandbox), null, 'Finishing preload must leave the player in the menu');
+
+  start.onclick();
+  assert.ok(animationFrames.length, 'Starting a match must schedule a frame');
+  animationFrames.shift()(1000);
+  animationFrames.shift()(1050);
+  assert.ok(vm.runInContext('G.time', sandbox) > 0, 'The match timer must advance after starting');
+  assert.ok(paintedLoadedTerrain, 'The opening frame must use the loaded terrain image');
+  console.log('match preload, failed asset retry and startup OK');
+}
 
 const run=[
   'Game.sound=makeSound();',
@@ -72,4 +101,22 @@ const run=[
   'try{ G.over=false; destroyEntity(G.keep0,1); onGameOver(); console.log("onGameOver OK"); }',
   'catch(e){ console.log("END ERROR: "+e.message); }',
 ].join('\n');
-vm.runInContext(run, sandbox, {filename:'run.js'});
+async function verifyMissingManifest(){
+  let reloaded = false;
+  const missingManifestWindow = {...windowObj, ASSET_MANIFEST:undefined, location:{reload(){ reloaded=true; }}};
+  vm.runInNewContext(gameSource+'\nboot()', {...sandbox, window:missingManifestWindow});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(els.startBtn.disabled, true, 'A missing manifest must not unlock Start');
+  assert.equal(els.retryAssetsBtn.hidden, false, 'A missing manifest must offer a page retry');
+  els.retryAssetsBtn.onclick();
+  assert.ok(reloaded, 'Retry must request the manifest again');
+  console.log('missing asset manifest keeps Start blocked OK');
+}
+
+verifyPreload().then(async()=>{
+  vm.runInContext(run, sandbox, {filename:'run.js'});
+  await verifyMissingManifest();
+}).catch(error=>{
+  console.error(error);
+  process.exitCode=1;
+});
