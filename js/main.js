@@ -55,7 +55,12 @@ function loadImages(){
 function loadOne(file){
   return new Promise(res=>{
     const im=new Image();
-    im.onload=()=>{ Game.assets[file.replace(/\.png$/,'')]=im; res(); };
+    im.onload=()=>{
+      const key=file.replace(/\.png$/,'');
+      Game.assets[key]=im;
+      if(G && GROUND_ASSETS.includes(key)) G._groundDirty=true;
+      res();
+    };
     im.onerror=()=>{ console.warn('not loaded',file); res(); };
     im.src='assets/'+file;
   });
@@ -388,6 +393,10 @@ function boot(){
     document.getElementById('pauseScreen').classList.add('hidden');
     onGameOver();
   };
-  loadImages().then(()=>{ console.log('assets ready'); requestAnimationFrame(frame); });
+  // Первый кадр и симуляция не ждут загрузки спрайтов.
+  requestAnimationFrame(frame);
+  loadImages().then(()=>{
+    console.debug('[FIX] Загрузка спрайтов завершена', Object.keys(Game.assets).length);
+  });
 }
 window.addEventListener('DOMContentLoaded', boot);

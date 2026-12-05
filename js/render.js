@@ -22,13 +22,13 @@ function resizeCanvas(){
 }
 
 /* ---------- предзапечка земли (тайлы + ресурсы) ---------- */
+const GROUND_ASSETS=['tile_grass','tile_mud','source_tree','source_stone','source_iron'];
 function bakeGround(){
   const W=RENDER.GOFF.x*2, H=MAP*TH+TH+290;   // под размер карты (ROMб + тени)
   const cv=document.createElement('canvas'); cv.width=W; cv.height=H;
   const x=cv.getContext('2d');
   const O=RENDER.GOFF;
-  const grassImg=imgOf('tile_grass'), mudImg=imgOf('tile_mud');
-  const tree=imgOf('source_tree'), stone=imgOf('source_stone'), iron=imgOf('source_iron');
+  const [grassImg,mudImg,tree,stone,iron]=GROUND_ASSETS.map(imgOf);
 
   function diamond(cx,cy){ x.beginPath(); x.moveTo(cx,cy-TH/2); x.lineTo(cx+TW/2,cy); x.lineTo(cx,cy+TH/2); x.lineTo(cx-TW/2,cy); x.closePath(); }
   // база: сплошной тёмно-зелёный фон + ромбы
@@ -267,6 +267,10 @@ function drawBuilding(ctx,b,vis){
     if(def.flip){ ctx.translate(baseX,0); ctx.scale(-1,1); ctx.translate(-baseX,0); }
     ctx.drawImage(img, baseX-w/2, baseY-h+2, w, h);
     ctx.restore();
+  } else {
+    footprintPath(ctx,b.tx,b.ty,b.fp);
+    ctx.fillStyle=b.owner===0?'#536e83':'#95564c';
+    ctx.fill();
   }
   if(!b.built){
     // леса стройки
@@ -322,8 +326,12 @@ function drawUnit(ctx,u){
 
   if(frames){
     const fi=clamp(u.frame|0,0,frames.length-1);
-    const key=frames[fi].file;
-    const srcImg=imgOf(key);
+    let key=frames[fi].file;
+    let srcImg=imgOf(key);
+    if(!srcImg && fi!==0){
+      key=frames[0].file;
+      srcImg=imgOf(key);
+    }
     // враги — красные, нейтралы (разбойники) — фиолетовые
     const img=(srcImg && (enemy||neutral)) ? getTintedFrame(key, srcImg, neutral?'rgba(150,96,208,.40)':undefined) : srcImg;
     if(img){
@@ -340,6 +348,9 @@ function drawUnit(ctx,u){
       if(flip){ ctx.translate(u.x,0); ctx.scale(-1,1); ctx.translate(-u.x,0); }
       ctx.drawImage(img, u.x-fw/2, u.y+footPad-fh, fw, fh);
       ctx.restore();
+    } else {
+      ctx.fillStyle=enemy?'#ff8c7a':neutral?'#c79bf2':'#cfe8ff';
+      ctx.beginPath(); ctx.arc(u.x,u.y-h*0.2,h*0.12,0,Math.PI*2); ctx.fill();
     }
   }
   // HP-бар

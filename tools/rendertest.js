@@ -1,9 +1,17 @@
 'use strict';
 const vm=require('vm'), fs=require('fs');
+const assert=require('node:assert/strict');
+
+const pendingImages = new Map();
+const animationFrames = [];
+let paintedLoadedTerrain = false;
 const src=['assets/manifest.js','js/core.js','js/sim.js','js/bot.js','js/render.js','js/ui.js','js/main.js'].map(f=>fs.readFileSync(f,'utf8')).join('\n;\n');
 function makeCtx(){
   const handler={ get(t,p){
       if(p==='canvas') return {width:2550,height:2400};
+      if(p==='drawImage') return function(img){
+        if(img === pendingImages.get('assets/tile_grass.png')) paintedLoadedTerrain = true;
+      };
       if(p==='measureText') return function(){ return {width:20}; };
       if(p==='createLinearGradient') return function(){ return {addColorStop:function(){}}; };
       if(typeof p==='string') return function(){ return undefined; };
@@ -21,13 +29,29 @@ function makeEl(id){
 }
 const windowObj={ innerWidth:1280, innerHeight:720, addEventListener(){}, devicePixelRatio:1 };
 const sandbox={ console, Math, JSON, Promise, setTimeout,
-  Image: class { constructor(){ this.width=100; this.height=100; } set src(v){} },
-  requestAnimationFrame(){ return 1; },
+  Image: class {
+    constructor(){ this.width=100; this.height=100; }
+    set src(file){ pendingImages.set(file, this); }
+  },
+  requestAnimationFrame(callback){ animationFrames.push(callback); },
   document:{ getElementById(id){ return els[id]||(els[id]=makeEl(id)); }, createElement(){ return makeEl('n'); }, querySelectorAll(){ return []; } },
 };
 sandbox.window=windowObj; windowObj.document=sandbox.document; windowObj.AudioContext=null;
 vm.createContext(sandbox);
 vm.runInContext(src, sandbox, {filename:'all.js'});
+
+vm.runInContext('boot()', sandbox);
+els.startBtn.onclick();
+assert.ok(animationFrames.length, 'Starting a match must schedule a frame while images are pending');
+animationFrames.shift()(1000);
+animationFrames.shift()(1050);
+assert.ok(vm.runInContext('G.time', sandbox) > 0, 'The match timer must advance while images are pending');
+const grass = pendingImages.get('assets/tile_grass.png');
+grass.onload();
+animationFrames.shift()(1100);
+assert.ok(paintedLoadedTerrain, 'The visible ground must pick up a late tile image while other images are pending');
+console.log('match startup with pending images OK');
+
 const run=[
   'Game.sound=makeSound();',
   'initRender(); initInput();',
