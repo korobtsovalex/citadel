@@ -38,6 +38,47 @@ def crop_content(img, pad=2):
     y0, y1 = max(ys.min()-pad, 0), min(ys.max()+pad+1, img.height)
     return img.crop((x0, y0, x1, y1)), (x0, y0, x1-x0, y1-y0)
 
+def front_flame(im):
+    """Кадры ОГНЯ дракона: ИИ-лист иногда рисует догорающий «язык» пламени в
+    УГЛУ ячейки СО СТОРОНЫ ХВОСТА (слева). Рендер центрирует спрайт и зеркалит по
+    facing — из-за этого огонь появляется ПОЗАДИ дракона, у хвоста. Все остальные
+    кадры держат пламя СПЕРЕДИ (справа, у пасти). Переносим отделённые от туловища
+    фрагменты, лежащие левее центра туловища, ЗЕРКАЛЬНО вперёд — одним сдвигом
+    (чтобы искры не разъезжались), с ограничением, чтобы не вылезли за правый край."""
+    from scipy import ndimage
+    a = np.asarray(im).copy()
+    mask = a[:, :, 3] > 16
+    lab, n = ndimage.label(mask)
+    if n < 2:
+        return im
+    sizes = ndimage.sum(mask, lab, range(1, n + 1))
+    body = int(np.argmax(sizes)) + 1
+    bxs = np.where(lab == body)[1]
+    bcx = float(bxs.mean())
+    W = a.shape[1]
+    # все «задние» фрагменты (центр левее центра туловища) переносим одним сдвигом
+    back = []
+    for i in range(1, n + 1):
+        if i == body:
+            continue
+        ys, xs = np.where(lab == i)
+        if len(xs) < 40 or xs.mean() >= bcx:
+            continue
+        back.append((ys, xs))
+    if not back:
+        return im
+    ul = min(xs.min() for _, xs in back)     # левый/правый края всей «задней» группы
+    ur = max(xs.max() for _, xs in back)
+    shift = int(round(2 * (bcx - (ul + ur) / 2)))          # зеркально относительно туловища
+    shift = min(shift, (W - 2) - ur)                       # не вылезти за правый край
+    shift = max(shift, 2 - ul)                             # и за левый
+    chunks = [(ys, xs, a[ys, xs].copy()) for ys, xs in back]   # снимок ДО зачистки
+    for ys, xs, _ in chunks:
+        a[ys, xs] = 0
+    for ys, xs, px in chunks:
+        a[ys, np.clip(xs + shift, 0, W - 1)] = px
+    return Image.fromarray(a, 'RGBA')
+
 def make_solid(im):
     """UI-подложка (свиток/пластина): убираем ВНУТРЕННЮЮ полупрозрачность.
     Светлый фон срезается только связным «заходом» с края картинки, а сам
@@ -143,6 +184,8 @@ def slice_grid(name, rows, cols):
         for c in range(cols):
             cx0 = int(round(x_lo + c * step)); cx1 = int(round(x_lo + (c + 1) * step))
             sub = im.crop((cx0, ry0, cx1, ry1))
+            if r == 1:   # ряд ОГНЯ дракона: догорающий уголёк из угла у хвоста -> вперёд
+                sub = front_flame(sub)
             sub, _ = crop_content(sub)
             fn = f'{name}_f{r * cols + c}.png'
             sub.save(os.path.join(OUT, fn))
