@@ -150,10 +150,51 @@ def slice_grid(name, rows, cols):
     manifest[name] = {'frames': frames}
     print(name, 'grid frames:', len(frames), [f"{f['w']}x{f['h']}" for f in frames])
 
+# ---- cannon tower: 2 кадра в ряд (заряжена / выстрел) ----
+def slice_columns(name, cols, out_prefix):
+    im = dematte(Image.open(os.path.join(SRC, name + '.png')))
+    a = np.asarray(im)[:, :, 3] > 16
+    colsum = a.sum(axis=0)
+    groups, start = [], None
+    for x, v in enumerate(colsum):
+        if v > 0 and start is None:
+            start = x
+        elif v == 0 and start is not None:
+            if x - start > 120:
+                groups.append((start, x))
+            start = None
+    if start is not None and len(colsum) - start > 120:
+        groups.append((start, len(colsum)))
+    assert len(groups) >= cols, f'{name}: found {len(groups)} columns, need {cols}'
+    groups = groups[:cols]
+    # общий канвас по=max ширине, выравнивание по ЛЕВОМУ краю: кадр с вспышкой
+    # шире — без паддинга башня «прыгала» бы при смене кадра (рисование по центру)
+    maxW = max(x1 - x0 for x0, x1 in groups)
+    frames = []
+    for i, (x0, x1) in enumerate(groups):
+        w = x1 - x0
+        if w < maxW:
+            canvas = np.zeros((im.height, maxW, 4), np.uint8)
+            canvas[:, :w] = np.asarray(im.crop((x0, 0, x1, im.height)))
+            sub = Image.fromarray(canvas, 'RGBA')
+        else:
+            sub = im.crop((x0, 0, x1, im.height))
+        # вертикальная обрезка — общая по всем кадрам (нижний край = основание)
+        fn = f'{out_prefix}_f{i}.png'
+        sub.save(os.path.join(OUT, fn))
+        frames.append({'file': fn, 'w': sub.width, 'h': sub.height})
+    manifest[out_prefix] = {'frames': frames}
+    print(out_prefix, 'frames:', len(frames), [f"{f['w']}x{f['h']}" for f in frames])
+
+slice_columns('cannon tower', 2, 'cannon')
+
 for (name, r, c) in [('dragon', 2, 4)]:
     srcp = os.path.join(SRC, name + '.png')
     if os.path.exists(srcp): slice_grid(name, r, c)
 
 with open(os.path.join(OUT, 'manifest.json'), 'w', encoding='utf-8') as f:
     json.dump(manifest, f, ensure_ascii=False, indent=1)
+# loadImages() грузит window.ASSET_MANIFEST из manifest.js — держим его в синхроне
+with open(os.path.join(OUT, 'manifest.js'), 'w', encoding='utf-8') as f:
+    f.write('window.ASSET_MANIFEST = ' + json.dumps(manifest, ensure_ascii=False) + ';')
 print('DONE')

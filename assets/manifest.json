@@ -305,6 +305,20 @@
    }
   ]
  },
+ "cannon": {
+  "frames": [
+   {
+    "file": "cannon_f0.png",
+    "w": 776,
+    "h": 941
+   },
+   {
+    "file": "cannon_f1.png",
+    "w": 776,
+    "h": 941
+   }
+  ]
+ },
  "dragon": {
   "frames": [
    {
@@ -329,23 +343,23 @@
    },
    {
     "file": "dragon_f4.png",
-    "w": 379,
-    "h": 242
+    "w": 384,
+    "h": 244
    },
    {
     "file": "dragon_f5.png",
-    "w": 378,
-    "h": 248
+    "w": 385,
+    "h": 250
    },
    {
     "file": "dragon_f6.png",
-    "w": 389,
-    "h": 326
+    "w": 392,
+    "h": 328
    },
    {
     "file": "dragon_f7.png",
-    "w": 375,
-    "h": 241
+    "w": 406,
+    "h": 331
    }
   ]
  }

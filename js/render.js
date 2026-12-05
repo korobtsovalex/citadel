@@ -131,6 +131,18 @@ function render(){
 
   // снаряды
   for(const p of G.projs){
+    if(p.ball){
+      // ядро Канонирской башни: чёрный шар с тем же навесом (100%→160%→100%),
+      // вспышка/дым в точке падения
+      const sz=13*p.scale;
+      ctx.fillStyle='rgba(0,0,0,.3)';
+      ctx.beginPath(); ctx.ellipse(p.x,p.y,7,3,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#2b2b30';
+      ctx.beginPath(); ctx.arc(p.x,p.y-sz*0.35,sz/2,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='rgba(255,255,255,.5)';
+      ctx.beginPath(); ctx.arc(p.x-sz*0.14,p.y-sz*0.45,sz*0.12,0,Math.PI*2); ctx.fill();
+      continue;
+    }
     if(p.arc){
       // навесной валун катапульты: летит по прямой, масштаб 100%→160%→100%
       // рисует иллюзию подъёма «к камере» в изометрии
@@ -144,6 +156,21 @@ function render(){
     ctx.fillStyle='#e8d8a8';
     ctx.strokeStyle='rgba(60,40,10,.8)';
     ctx.beginPath(); ctx.arc(p.x,p.y,3,0,Math.PI*2); ctx.fill(); ctx.stroke();
+  }
+
+  // взрывы ядер Канонирской башни: оранжевая вспышка + дым
+  for(const bo of G.booms){
+    const t=bo.t/0.45;                       // 0..1
+    const r=6+30*t;
+    ctx.globalAlpha=(1-t)*0.85;
+    const g=ctx.createRadialGradient(bo.x,bo.y,1,bo.x,bo.y,r);
+    g.addColorStop(0,'#fff2b0'); g.addColorStop(0.45,'#ff8a2a'); g.addColorStop(1,'rgba(60,50,45,0)');
+    ctx.fillStyle=g;
+    ctx.beginPath(); ctx.arc(bo.x,bo.y,r,0,Math.PI*2); ctx.fill();
+    ctx.globalAlpha=(1-t)*0.35;
+    ctx.fillStyle='#6d6259';
+    ctx.beginPath(); ctx.arc(bo.x,bo.y-6-10*t,r*0.8,0,Math.PI*2); ctx.fill();
+    ctx.globalAlpha=1;
   }
 
   // призраки постройки
@@ -237,7 +264,7 @@ function drawBuildingSprite(ctx,type,tx,ty,tint){
   const img=imgOf((Game.wallRot&&def.img2) ? def.img2 : def.img);   // поворот стены на 90°
   const cc=tileToPx(tx+(def.fp-1)/2, ty+(def.fp-1)/2);
   const baseX=cc.x, baseY=tileToPx(tx+def.fp,ty+def.fp).y;   // стоим на переднем угле
-  const w=TW*def.fp*(type==='keep'?1.25:(type==='wall'?1.1:(type==='tower'?1.12:(type==='siege'?1.6:(type==='barracks'?1.26:(type==='house'?0.945:(type==='farm'?1.155:1.05)))))));   // хижина −10%, ферма +10%
+  const w=TW*def.fp*(type==='keep'?1.25:(type==='wall'?1.1:((type==='tower'||type==='cannon')?1.12:(type==='siege'?1.6:(type==='barracks'?1.26:(type==='house'?0.945:(type==='farm'?1.155:1.05)))))));   // хижина −10%, ферма +10%
   // подсветка клетки
   footprintPath(ctx,tx,ty,def.fp);
   ctx.fillStyle=tint; ctx.fill();
@@ -255,11 +282,12 @@ function drawBuilding(ctx,b,vis){
   const def=BUILD[b.type];
   // башня: f0 без лучников / f1 с гарнизоном; ворота: закрытые/открытые
   const img=def.frames ? (b.type==='tower' ? imgOf(towerGarrison(b)>0?'tower2_f1':'tower2_f0')
+                       : b.type==='cannon' ? imgOf(b._anim>0?'cannon_f1':'cannon_f0')   // кадр выстрела
                                             : imgOf(b.open?'gate_f1':'gate_f0'))
                        : imgOf(b.rot&&def.img2 ? def.img2 : def.img);   // поворот стены на 90°
   const cc=tileToPx(b.tx+(b.fp-1)/2, b.ty+(b.fp-1)/2);
   const baseX=cc.x, baseY=tileToPx(b.tx+b.fp,b.ty+b.fp).y;   // основание — передний угол фундамента
-  const w=TW*b.fp*(b.type==='keep'?1.25:(b.type==='wall'?1.1:(b.type==='tower'?1.12:(b.type==='siege'?1.6:(b.type==='barracks'?1.26:(b.type==='house'?0.945:(b.type==='farm'?1.155:1.05)))))));   // хижина −10%, ферма +10%
+  const w=TW*b.fp*(b.type==='keep'?1.25:(b.type==='wall'?1.1:((b.type==='tower'||b.type==='cannon')?1.12:(b.type==='siege'?1.6:(b.type==='barracks'?1.26:(b.type==='house'?0.945:(b.type==='farm'?1.155:1.05)))))));   // хижина −10%, ферма +10%
   ctx.globalAlpha=vis?1:0.55;
   if(img){
     const h=w*img.height/img.width;

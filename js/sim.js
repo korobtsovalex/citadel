@@ -24,6 +24,9 @@ const BUILD = {
   // Башня стреляет, только когда в ней гарнизон (до 2 лучников): заводить — ПКМ
   // лучником по своей башне, выводить — кнопкой в контекстной панели башни.
   tower:   {name:'Башня', cat:'def', cost:{w:40,s:80}, time:15, hp:800, fp:1, img:'tower2_f0', frames:true, flip:false, scale:.6, vision:9, armor:5, garrisonMax:2},
+  // Канонирская башня: автономная тяжёлая артиллерия (без гарнизона). Ядро: 75 прямое +
+  // 35 splash в 1.5 тайла; мёртвая зона 1.5 тайла у основания; бьёт и по воздуху (дракон).
+  cannon:  {name:'Канонирская башня', cat:'def', cost:{w:60,s:120,i:50}, time:22, hp:1100, fp:1, img:'cannon_f0', frames:true, flip:false, scale:.6, vision:8, armor:6},
 };
 
 const UNIT = {
@@ -37,6 +40,8 @@ const UNIT = {
 };
 // в воздухе может атаковать только дальний бой/осадные (лучник range>0, катапульта range>0, башни отдельно)
 function canHitAir(u){ return UNIT[u.type] && UNIT[u.type].range>0; }
+// служебная запись НЕ-юнита: урон ядра Канонирской башни (computeDamage/сплэш)
+UNIT.cannon = {name:'Ядро', dmg:75, splash:35, as:3.5, range:7, speed:0, armor:0};
 
 /* ================= СОБЫТИЕ «НАЛЁТ ДРАКОНА» =================
    Каждые 480–720с у ЦИТАДЕЛИ каждого игрока появляется свой дракон (нейтрал).
@@ -213,7 +218,7 @@ function makeGame(map){
     dragonTimer:rnd(480,720), dragonWarn:[],   // событие «Налёт дракона»: таймер + предупреждения за 5с
     up:{0:{blade:0,tools:0,masonry:0},1:{blade:0,tools:0,masonry:0}},   // улучшения Кузницы
     buildingAt:new Int32Array(MAP*MAP),
-    buildings:[], buildingsById:{}, units:[], unitsById:{}, projs:[], floaties:[],
+    buildings:[], buildingsById:{}, units:[], unitsById:{}, projs:[], floaties:[], booms:[],
     keep0:null, keep1:null,
     players:{
       0:{id:0,isBot:false,name:'Вы',res:{w:200,s:100,i:50,f:150},popMax:5,peasantTimer:PEASANT_INTERVAL,trainQ:[],fogExplored:new Uint8Array(MAP*MAP),fogVisible:new Uint8Array(MAP*MAP)},
@@ -226,7 +231,7 @@ function makeGame(map){
 function addBuilding(pid, type, tx, ty){
   const def=BUILD[type];
   // «Каменная кладка»: стены и башни строятся с +30% maxHp за уровень
-  const hpMul=(pid<2 && (type==='wall'||type==='tower')) ? 1+0.3*(G.up[pid].masonry||0) : 1;
+  const hpMul=(pid<2 && (type==='wall'||type==='tower'||type==='cannon')) ? 1+0.3*(G.up[pid].masonry||0) : 1;
   const b={id:G.nextId++, type, owner:pid, tx, ty, fp:def.fp, hp:def.hp*hpMul, maxHp:def.hp*hpMul,
     built:type==='keep', buildLeft:type==='keep'?0:def.time, lastHit:-99, _cd:0,
     rot:def.img2 ? (G.players[pid].isBot ? (Math.random()<.5?1:0) : ((typeof Game!=='undefined'&&Game.wallRot)|0)) : 0};   // ориентация стены/ворот
@@ -958,7 +963,7 @@ function applyUpgrade(pid,key){
   if(key==='masonry'){
     // «Каменная кладка» действует и на уже стоящие укрепления: +30% к текущему запасу,
     // и починка сразу поднимает HP (иначе покупать на повреждённой невыгодно)
-    for(const bb of G.buildings) if(bb.owner===pid&&(bb.type==='wall'||bb.type==='tower')){
+    for(const bb of G.buildings) if(bb.owner===pid&&(bb.type==='wall'||bb.type==='tower'||bb.type==='cannon')){
       bb.maxHp=BUILD[bb.type].hp*1.3; bb.hp=Math.min(bb.maxHp,bb.hp+BUILD[bb.type].hp*0.3);
     }
   }
@@ -1283,7 +1288,23 @@ function projTick(p, dt){
   if(!tgt||tgt.hp<=0){ p.dead=true; return; }
   const c=entCenter(tgt); const tx=c.x, ty=c.y-(isBuilding(tgt)?18:6);
   const dx=tx-p.x, dy=ty-p.y; const d=Math.hypot(dx,dy); const step=PROJ_SPEED*TILEPX*dt;
-  if(d<=step){ p.dead=true; applyHit(p.type,p.owner,tgt,true,p.src);
+  if(d<=step){ p.dead=true;
+    if(p.type==='cannon'){
+      // ядро: прямой удар 75 (через common-броню) + splash 35 всем врагам в 1.5 тайла
+      applyHit('cannon',p.owner,tgt,true,p.src);
+      for(const e of G.units.slice()){
+        if(e===tgt||e.owner===p.owner||e.hp<=0||e.garrisonB) continue;
+        if(Math.hypot(e.x-tx,e.y-ty)<=1.5*TILEPX){
+          const sd=Math.max(1,UNIT.cannon.splash-armorOf(e));
+          e.hp-=sd; floaty(e.x,e.y-24,'-'+sd,'#ff9a4a');
+          if(e.hp<=0) destroyEntity(e,p.owner);
+        }
+      }
+      if(Game&&Game.sound) Game.sound.boom();   // гул взрыва ядра
+      G.booms.push({x:tx,y:ty,t:0});            // вспышка/дым в точке падения
+      return;
+    }
+    applyHit(p.type,p.owner,tgt,true,p.src);
     const aoe=UNIT[p.type].aoe;
     if(aoe){ for(const e of G.units){ if(e===tgt||e.owner===p.owner||e.hp<=0)continue; if(Math.hypot(e.x-tx,e.y-ty)<aoe*TILEPX) applyHit(p.type,p.owner,e,true); } }
   } else {
@@ -1314,6 +1335,31 @@ function buildingTick(b, dt){
   if(b.hp<b.maxHp && G.time-b.lastHit>12 && plR && plR.res.f>0){
     const got=payRepair(b, 5*dt);
     if(got>0) b.hp=Math.min(b.maxHp,b.hp+got);
+  }
+  // КАНОНИРСКАЯ башня: автономна сразу после постройки (гарнизон не нужен).
+  // Тяжёлое ядро: прямое попадание 75 + splash 35 в радиусе 1.5 тайла; бьёт по
+  // земле и по воздуху (дракон). Мёртвая зона — ближе 1.5 тайла к основанию.
+  if(b.type==='cannon'){
+    b._cd-=dt;
+    const c=buildingCenter(b);
+    const RMIN=1.5*TILEPX, RMAX=7*TILEPX;
+    if(b._cd<=0){
+      let best=null,bd=1e18;
+      for(const e of G.units){
+        if(e.owner===b.owner||e.hp<=0||e.garrisonB) continue;
+        const d=Math.hypot(c.x-e.x,c.y-e.y);
+        if(d<RMIN||d>RMAX) continue;              // мёртвая зона и потолок дальности
+        // приоритет осадным (таран/катапульта), затем дракон, затем прочие
+        const pr=(e.type==='ram'||e.type==='catapult')?0:(e.flying?1:2);
+        const bp=best?(best.type==='ram'||best.type==='catapult'?0:(best.flying?1:2)):3;
+        if(pr<bp||(pr===bp&&d<bd)){bd=d;best=e;}
+      }
+      if(best){ b._cd=UNIT.cannon.as; b._anim=0.5;      // кадр выстрела ~полсекунды
+        G.projs.push({x:c.x,y:c.y-52,tgt:best,owner:b.owner,type:'cannon',life:3,arc:true,ball:true,src:b,dist0:Math.max(1,Math.hypot(c.x-best.x,c.y-best.y))});
+      }
+    }
+    if(b._anim>0) b._anim-=dt;                       // авто-возврат к кадру «заряжена»
+    return;
   }
   if(b.type==='tower'){
     // без гарнизона башня молчит; каждый лучник в ней — свой выстрел
@@ -1443,6 +1489,8 @@ function simTick(dt){
   G.projs=G.projs.filter(p=>!p.dead);
   for(const f of G.floaties) f.life-=dt;
   G.floaties=G.floaties.filter(f=>f.life>0);
+  for(const bo of G.booms) bo.t+=dt;
+  G.booms=G.booms.filter(bo=>bo.t<0.45);
   computeFog(0); computeFog(1);
   updateBot(dt);
 }

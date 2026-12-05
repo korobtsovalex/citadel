@@ -4,7 +4,7 @@
 const BUILD_TABS = {
   econ: {label:'Экономика', items:['house','store','farm','sawmill','quarry','ironsite']},
   mil:  {label:'Военные', items:['barracks','siege']},
-  def:  {label:'Оборона', items:['wall','gate','tower']},
+  def:  {label:'Оборона', items:['wall','gate','tower','cannon']},
 };
 const TRAINABLE = {
   barracks:['spearman','archer','swordsman'],
