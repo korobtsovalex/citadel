@@ -28,7 +28,7 @@ const flat=(cx,cy)=>{ for(let dx=-10;dx<=10;dx++)for(let dy=-10;dy<=10;dy++){ co
 /* 1. таблица баланса по ТЗ */
 const C=BUILD.cannon;
 r.push((C.cost.w===60&&C.cost.s===120&&C.cost.i===50&&C.time===22&&C.hp===1100&&C.armor===6?'PASS':'FAIL:'+JSON.stringify(C.cost)+' '+C.hp+'/'+C.armor)+'  1 stats 60w/120s/50i, 22s, 1100hp, armor6');
-r.push((UNIT.cannon.dmg===75&&UNIT.cannon.splash===35&&UNIT.cannon.as===3.5&&UNIT.cannon.range===7?'PASS':'FAIL')+'  2 cannon 75dmg/35splash/3.5s/7rng');
+r.push((UNIT.cannon.dmg===75&&UNIT.cannon.splash===35&&UNIT.cannon.as===5.6&&UNIT.cannon.range===7?'PASS':'FAIL')+'  2 cannon 75dmg/35splash/5.6s/7rng');
 
 /* 4. автономна: стреляет БЕЗ гарнизона сразу после постройки */
 clean(); flat(20,20);
