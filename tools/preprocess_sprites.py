@@ -56,27 +56,47 @@ def front_flame(im):
     bxs = np.where(lab == body)[1]
     bcx = float(bxs.mean())
     W = a.shape[1]
-    # все «задние» фрагменты (центр левее центра туловища) переносим одним сдвигом
-    back = []
+    # «задние» фрагменты: крупные (>=40px) переносим одним сдвигом; мелкие слева —
+    # полупрозрачный «призрак» от вырезанного огня (де-маттинг), просто стираем.
+    # Мелкие СПЕРЕДИ не трогаем — это законченные язычки пламени.
+    back, noise = [], []
     for i in range(1, n + 1):
         if i == body:
             continue
         ys, xs = np.where(lab == i)
-        if len(xs) < 40 or xs.mean() >= bcx:
+        if xs.mean() >= bcx:
             continue
-        back.append((ys, xs))
+        (back if len(xs) >= 40 else noise).append((ys, xs))
+    for ys, xs in noise:
+        a[ys, xs] = 0
     if not back:
-        return im
+        return Image.fromarray(a, 'RGBA') if noise else im
     ul = min(xs.min() for _, xs in back)     # левый/правый края всей «задней» группы
     ur = max(xs.max() for _, xs in back)
-    shift = int(round(2 * (bcx - (ul + ur) / 2)))          # зеркально относительно туловища
-    shift = min(shift, (W - 2) - ur)                       # не вылезти за правый край
-    shift = max(shift, 2 - ul)                             # и за левый
+    # зеркально относительно туловища + ещё ~1 игровая клетка вперёд-вниз
+    # (по направлению выдоха пламени: рендер h=90 при refH≈233, TILEPX≈32 →
+    #  клетка ≈ 83 px исходника; по осям под 45° ≈ 59 px)
+    EXTRA = 59
+    shift = int(round(2 * (bcx - (ul + ur) / 2))) + EXTRA
+    H = a.shape[0]
+    # справа/снизу может не хватать места — расширяем полотно прозрачностью
+    # (crop_content потом обрежет по содержимому)
+    padR, padB = max(0, ur + shift - (W - 2)), EXTRA
+    if padR or padB:
+        b = np.zeros((H + padB, W + padR, 4), np.uint8)
+        b[:H, :W] = a
+        a = b
     chunks = [(ys, xs, a[ys, xs].copy()) for ys, xs in back]   # снимок ДО зачистки
     for ys, xs, _ in chunks:
         a[ys, xs] = 0
+        # след де-маттинга вокруг вырезанного огня: полупрозрачные пиксели
+        # (alpha<=16) в габарите фрагмента с запасом 3px — стереть целиком
+        y0, y1 = max(ys.min() - 3, 0), min(ys.max() + 4, H)
+        x0, x1 = max(xs.min() - 3, 0), min(xs.max() + 4, W)
+        soft = a[y0:y1, x0:x1]
+        soft[soft[:, :, 3] <= 16] = 0
     for ys, xs, px in chunks:
-        a[ys, np.clip(xs + shift, 0, W - 1)] = px
+        a[ys + EXTRA, xs + shift] = px
     return Image.fromarray(a, 'RGBA')
 
 def make_solid(im):
