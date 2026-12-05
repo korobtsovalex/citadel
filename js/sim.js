@@ -179,6 +179,12 @@ const TILEPX = TW/2;         // ~32 px на тайл по оси
 /* ---------- утилиты ---------- */
 function isBuilding(e){ return e && e.fp!==undefined; }
 function buildingCenter(b){ const t=tileToPx(b.tx+(b.fp-1)/2, b.ty+(b.fp-1)/2); return {x:t.x, y:t.y+TH/2}; }
+// «дверь разгрузки» донжона — ТЫЛЬНАЯ сторона (от противника к своему углу),
+// за блокирующим кольцом: крестьяне обходят замок и сдают ресурсы с другой стороны
+function keepDropDoor(k, pid){
+  const dir=(pid===0)?-1:1;   // P0 в левом верхнем углу -> тыл (-1,-1); P1 зеркально
+  return {tx:k.tx+dir, ty:k.ty+dir};
+}
 function entCenter(e){ return isBuilding(e)?buildingCenter(e):{x:e.x, y:e.y}; }
 function armorOf(e){ return isBuilding(e) ? (BUILD[e.type].armor||0) : UNIT[e.type].armor; }
 function b0(pid){ return pid===0 ? G.keep0 : G.keep1; }
@@ -225,6 +231,7 @@ function addBuilding(pid, type, tx, ty){
     built:type==='keep', buildLeft:type==='keep'?0:def.time, lastHit:-99, _cd:0,
     rot:def.img2 ? (G.players[pid].isBot ? (Math.random()<.5?1:0) : ((typeof Game!=='undefined'&&Game.wallRot)|0)) : 0};   // ориентация стены/ворот
   G.buildings.push(b); G.buildingsById[b.id]=b;
+  if(G) G.pathVer=(G.pathVer||0)+1;   // все проложенные пути устарели — новое здание могло встать поперёк
   for(let x=tx;x<tx+def.fp;x++) for(let y=ty;y<ty+def.fp;y++) G.buildingAt[y*MAP+x]=b.id;
   // донжон: арт заметно больше логических 2×2 — добавляем блокирующее кольцо
   // (+1 тайл во все стороны), чтобы юниты не проходили сквозь стены крепости
@@ -355,6 +362,7 @@ function destroySilent(e){
     clearBuildingTiles(e);
     if(e.type==='tower') releaseGarrison(e);   // гарнизон выходит наружу
     G.buildings=G.buildings.filter(b=>b!==e); delete G.buildingsById[e.id];
+    G.pathVer=(G.pathVer||0)+1;   // снос/смерть здания тоже открывает новые маршруты
   } else { G.units=G.units.filter(u=>u!==e); delete G.unitsById[e.id]; }
 }
 
@@ -430,7 +438,9 @@ function ensurePath(u){
   }
   else if(o.kind==='work'){ const b=G.buildingsById[u.jobB]; if(!b){assignWorker(u);return;} tx=b.tx; ty=b.ty; }
   else if(o.kind==='gather'){ tx=o.ti%MAP; ty=(o.ti/MAP)|0; }
-  else if(o.kind==='deliver'){ const b=G.buildingsById[u._store]; if(!b){u.order={kind:'idle'};return;} tx=b.tx; ty=b.ty; }
+  else if(o.kind==='deliver'){ const b=G.buildingsById[u._store]; if(!b){u.order={kind:'idle'};return;}
+    if(b.type==='keep'){ const dd=keepDropDoor(b,u.owner); tx=dd.tx; ty=dd.ty; }   // выгрузка с ТЫЛЬНОЙ стороны замка
+    else { tx=b.tx; ty=b.ty; } }
   else if(o.kind==='repair'){ const b=G.buildingsById[o.bid]; if(!b){u.order={kind:'idle'};return;} tx=b.tx+b.fp; ty=b.ty+b.fp; }   // цель — тайл перед зданием
   else if(o.kind==='guard'){ tx=o.hx; ty=o.hy; }
   else return;
@@ -439,14 +449,50 @@ function ensurePath(u){
   if(path && path.length>1){ u.path=path.slice(1); } else { u.path=[]; }
   u.needsPath=false; u.pathTimer=rnd(1.2,1.8);
 }
+// стоит ли юнит В непроходимой клетке (здание построили поверх / протолкнули)? — вытолкнуть
+function unstickUnit(u){
+  const s0=uTile(u);
+  if(tilePassable(s0.x,s0.y,u.owner)) return false;
+  for(let r=1;r<=3;r++)
+    for(let dx=-r;dx<=r;dx++) for(let dy=-r;dy<=r;dy++){
+      if(Math.max(Math.abs(dx),Math.abs(dy))!==r) continue;   // только периметр текущего кольца
+      if(tilePassable(s0.x+dx,s0.y+dy,u.owner)){
+        const p=tileToPx(s0.x+dx,s0.y+dy); u.x=p.x; u.y=p.y;
+        u.path=null; u.needsPath=true; return true;
+      }
+    }
+  return true;   // выбраться некуда (полностью замурован) — не толкаемся
+}
 function stepAlong(u, dt, speedTiles){
+  // юнит оказался внутри здания/камня — вытолкнуть наружу и переплести путь
+  if(unstickUnit(u)){ u.anim='idle'; return !u.path; }
   if(!u.path||!u.path.length){ u.anim='idle'; return true; }
+  // здание построили/снесли ПОСЛЕ прокладки пути — маршрут устарел, переплести
+  if(u._pv!==(G.pathVer|0)){ u._pv=G.pathVer|0; u.needsPath=true; u.path=null; return false; }
   const node=u.path[0];
+  // узел пути стал непроходим (стеной перекрыли)? — не идём сквозь здание, переплетаем
+  if(!tilePassable(node[0],node[1],u.owner)){ u.needsPath=true; u.path=null; return false; }
   const pt=tileToPx(node[0],node[1]);
   let dx=pt.x-u.x, dy=pt.y-u.y; const d=Math.hypot(dx,dy);
   const step=speedTiles*TILEPX*dt;
-  if(d<=step||d<1){ u.x=pt.x; u.y=pt.y; u.path.shift(); if(!u.path.length){ return true; } }
-  else { u.x+=dx/d*step; u.y+=dy/d*step; if(Math.abs(dx)>2) u.facing=dx<0?-1:1; u.anim='walk'; }
+  if(d<=step||d<1){
+    u.x=pt.x; u.y=pt.y; u.path.shift();
+    if(u.path.length && !tilePassable(u.path[0][0],u.path[0][1],u.owner)){ u.needsPath=true; u.path=null; return false; }
+    if(!u.path.length){ return true; }
+  } else {
+    // движение посимвольно: юнит физически не входит в занятую/запрещённую клетку
+    const nx=u.x+dx/d*step, ny=u.y+dy/d*step;
+    const nt=pxToTile(nx,ny);
+    if(tilePassable(Math.round(nt.x),Math.round(nt.y),u.owner)){ u.x=nx; u.y=ny; }
+    else {
+      // скользим вдоль препятствия по свободной оси, вместо «залезания на спрайт»
+      const t1=pxToTile(nx,u.y), t2=pxToTile(u.x,ny);
+      if(tilePassable(Math.round(t1.x),Math.round(t1.y),u.owner)) u.x=nx;
+      else if(tilePassable(Math.round(t2.x),Math.round(t2.y),u.owner)) u.y=ny;
+      else { u.needsPath=true; u.path=null; }   // тупик — переплести маршрут
+    }
+    if(Math.abs(dx)>2) u.facing=dx<0?-1:1; u.anim='walk';
+  }
   return false;
 }
 
@@ -522,6 +568,7 @@ function destroyEntity(e, killerPid){
     if(e.type==='tower') releaseGarrison(e);   // лучники выходят из разрушенной башни
     if(def.pop) G.players[pid].popMax=Math.max(0,G.players[pid].popMax-def.pop);
     G.buildings=G.buildings.filter(b=>b!==e); delete G.buildingsById[e.id];
+    G.pathVer=(G.pathVer||0)+1;   // снос/смерть здания тоже открывает новые маршруты
     for(const u of G.units) if(u.jobB===e.id){ u.jobB=null; assignWorker(u); }
     if(killerPid!=null&&killerPid<2) G.stats[killerPid].killed++;
     if(e.type==='keep'){ G.over=true; G.winner=killerPid!=null?(killerPid<2?killerPid:(pid===0?1:0)):(pid===0?1:0); }
@@ -1013,9 +1060,16 @@ function peasantTick(u, dt, famine){
     const s=G.buildingsById[u._store];
     if(!s||!u.carry){ if(u.carry)u.carry=null; backToJob(u); return; }
     const c=buildingCenter(s); const d=Math.hypot(u.x-c.x,u.y-c.y);
-    // путь не входит в блокированное здание (донжон 2x2): пустой путь == у склада
-    const atDoor=(!u.path||!u.path.length)&&d<TILEPX*3.6;
-    if(d<TILEPX*1.6||atDoor){
+    // у донжона «дверь» — тыльная сторона (от карты к своему углу): крестьяне
+    // обходят замок и выгружают ресурсы с другой от противника стороны
+    let okArrive;
+    if(s.type==='keep'){ const dd=keepDropDoor(s,u.owner), dp=tileToPx(dd.tx,dd.ty);
+      // путь до тыльной «двери» закончен (пустой путь НЕ дальше ~4 тайлов — иначе
+      // это маршрут не найден, например дверь отрезана стеной) или пришли вплотную
+      okArrive=Math.hypot(u.x-dp.x,u.y-dp.y)<TILEPX*1.2 ||
+               ((!u.path||!u.path.length)&&d<TILEPX*4.2); }
+    else okArrive=d<TILEPX*1.6||((!u.path||!u.path.length)&&d<TILEPX*3.6);
+    if(okArrive){
       addResource(u.owner,u.carry.res,u.carry.amt); floaty(c.x,c.y-18,'+'+Math.round(u.carry.amt),'#b6ff9b');
       u.carry=null; u.workT=0; backToJob(u);
       return;
@@ -1340,6 +1394,8 @@ function unitTick(u, dt){
   u.animT+=dt; u.atkCd-=dt; u.pathTimer-=dt;
   // ДРАКОН: полёт по прямой игнорирует местность, стены и расталкивание
   if(u.flying){ dragonTick(u,dt); u.frame=frameOf(u); return; }
+  // здание построили поверх юнита (или втолкнули) — вытолкнуть на свободную клетку
+  if(!u.garrisonB) unstickUnit(u);
   // регенерация людей: +1 HP за 10 секунд (до полного здоровья)
   if(u.hp>0 && u.hp<u.maxHp) u.hp=Math.min(u.maxHp, u.hp+0.1*dt);
   if(u.type==='peasant') peasantTick(u,dt,famine); else combatTick(u,dt,famine);

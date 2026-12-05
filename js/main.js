@@ -177,6 +177,11 @@ function initInput(){
   cv.addEventListener('mousedown', e=>{
     if(!Game.running) return;
     Game.sound && Game.sound.resume();
+    if(e.button===1){ // СРЕДНЯЯ кнопка — панорамирование карты (перетаскиванием)
+      e.preventDefault();
+      Game.mPan={sx:e.clientX, sy:e.clientY, cx:Game.cam.x, cy:Game.cam.y};
+      return;
+    }
     if(e.button===0){ // ЛКМ
       const r=cv.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top;
       if(Game.pendingCmd==='patrol'){ doPatrol(mx,my); return; }
@@ -192,12 +197,20 @@ function initInput(){
   });
   cv.addEventListener('mousemove', e=>{
     if(!G) return;
+    if(Game.mPan){   // тянем карту средней кнопкой: мир движется за курсором
+      Game.cam.x=Game.mPan.cx-(e.clientX-Game.mPan.sx)/Game.cam.zoom;
+      Game.cam.y=Game.mPan.cy-(e.clientY-Game.mPan.sy)/Game.cam.zoom;
+      const cxm=MAP*TW/2+300, cym=MAP*TH+300;
+      Game.cam.x=clamp(Game.cam.x,-cxm,cxm); Game.cam.y=clamp(Game.cam.y,-300,cym);
+      return;
+    }
     const r=cv.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top;
     const t=screenToTile(mx,my);
     Game.hoverTile=(t.tx>=0&&t.ty>=0&&t.tx<MAP&&t.ty<MAP)?{tx:t.tx,ty:t.ty}:null;
     if(Game.drag){ Game.drag.x1=mx; Game.drag.y1=my; }
   });
   window.addEventListener('mouseup', e=>{
+    if(e.button===1){ Game.mPan=null; return; }
     if(e.button!==0) return;
     if(Game.drag){
       const d=Game.drag; Game.drag=null;
