@@ -5,7 +5,7 @@
 <title>Цитадель</title>
 <link rel="icon" type="image/png" sizes="192x192" href="favicon.png">
 <link rel="icon" type="image/x-icon" href="favicon.ico">
-<link rel="stylesheet" href="css/style.css?v=52">
+<link rel="stylesheet" href="css/style.css?v=53">
 </head>
 <body>
 <div id="game">
@@ -51,6 +51,11 @@
         <button class="diffBtn sel" data-size="medium">Средняя</button>
         <button class="diffBtn" data-size="big">Большая</button>
       </div>
+      <div class="sizeRow">
+        <span class="sizeLbl">Скорость:</span>
+        <input type="range" id="speedSlider" class="speedSlider" min="1" max="10" step="1" value="5">
+        <span class="sizeLbl" id="speedVal">5 · обычный</span>
+      </div>
       <div class="help">
         <b>Управление:</b><br>
         ЛКМ — выделение рамкой / постройка · ПКМ — приказ (движение / атака)<br>
@@ -71,6 +76,11 @@
       <h1>ПАУЗА</h1>
       <p class="sub">Игра остановлена</p>
       <div id="pauseStats"></div>
+      <div class="sizeRow">
+        <span class="sizeLbl">Скорость:</span>
+        <input type="range" id="pauseSpeedSlider" class="speedSlider" min="1" max="10" step="1" value="5">
+        <span class="sizeLbl" id="pauseSpeedVal">5 · обычный</span>
+      </div>
       <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
         <button id="resumeBtn">Продолжить</button>
         <button id="quitBtn" class="dangerBtn">Сдаться</button>
@@ -88,12 +98,12 @@
   </div>
 </div>
 
-<script src="assets/manifest.js?v=52"></script>
-<script src="js/core.js?v=52"></script>
-<script src="js/sim.js?v=52"></script>
-<script src="js/bot.js?v=52"></script>
-<script src="js/render.js?v=52"></script>
-<script src="js/ui.js?v=52"></script>
-<script src="js/main.js?v=52"></script>
+<script src="assets/manifest.js?v=53"></script>
+<script src="js/core.js?v=53"></script>
+<script src="js/sim.js?v=53"></script>
+<script src="js/bot.js?v=53"></script>
+<script src="js/render.js?v=53"></script>
+<script src="js/ui.js?v=53"></script>
+<script src="js/main.js?v=53"></script>
 </body>
 </html>

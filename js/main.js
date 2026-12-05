@@ -3,7 +3,7 @@
 
 const Game = {
   assets:{}, cam:{x:0,y:0,zoom:2}, sel:[], buildMode:null, activeTab:'econ',
-  difficulty:'easy', running:false, paused:false, mapSize:'medium', drag:null, hoverTile:null,
+  difficulty:'easy', running:false, paused:false, mapSize:'medium', speed:5, drag:null, hoverTile:null,
   pendingCmd:null, keys:{}, sound:null, lastFrame:0, wallRot:0,
 };
 
@@ -105,6 +105,27 @@ function newGame(diff){
 /* ---------- игровой цикл ---------- */
 let simAccum=0;
 const TICK=1/30;      // 30 тик/сек симуляция
+// скорость игры 1..10: 5 = как есть (×1), 1 = ×0.2, 10 = ×5; остальные — линейно
+function speedFactor(){
+  const s=clamp(Game.speed|0,1,10);
+  return s<=5 ? 0.2+(s-1)*(0.8/4) : 1+(s-5)*(4/5);
+}
+function speedLabel(s){
+  const f=speedFactor();
+  const word = s===5?'обычный':(f<1?'в '+Math.round(1/f*10)/10+'× медленнее':(f>=2?'в '+Math.round(f*10)/10+'× быстрее':'чуть быстрее'));
+  return s+' · '+word;
+}
+function setGameSpeed(v){
+  Game.speed=clamp(v|0,1,10);
+  syncSpeedUI();
+}
+function syncSpeedUI(){
+  for(const [sl,lb] of [['speedSlider','speedVal'],['pauseSpeedSlider','pauseSpeedVal']]){
+    const e=document.getElementById(sl), l=document.getElementById(lb);
+    if(e) e.value=Game.speed;
+    if(l) l.textContent=speedLabel(Game.speed);
+  }
+}
 function frame(ts){
   requestAnimationFrame(frame);
   if(!Game.lastFrame) Game.lastFrame=ts;
@@ -112,9 +133,9 @@ function frame(ts){
   if(dt>0.1) dt=0.1;
   if(Game.running && !Game.paused && G && !G.over){
     handleKeys(dt);
-    simAccum+=dt;
+    simAccum+=dt*speedFactor();   // скорость ползунок: больше тиков в секунду реального времени
     let guard=0;
-    while(simAccum>=TICK && guard++<6){ simTick(TICK); simAccum-=TICK; }
+    while(simAccum>=TICK && guard++<40){ simTick(TICK); simAccum-=TICK; }
     if(G.over) onGameOver();
   }
   if(G) render();
@@ -397,6 +418,12 @@ function boot(){
   document.querySelectorAll('[data-size]').forEach(b=>{
     b.onclick=()=>{ document.querySelectorAll('[data-size]').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); Game.mapSize=b.dataset.size; };
   });
+  // ползунок скорости: в стартовом меню и в меню паузы (общее значение Game.speed)
+  for(const id of ['speedSlider','pauseSpeedSlider']){
+    const el=document.getElementById(id);
+    if(el) el.oninput=()=>{ setGameSpeed(+el.value); };
+  }
+  syncSpeedUI();
   const startBtn=document.getElementById('startBtn');
   startBtn.disabled=true;
   startBtn.onclick=()=>{

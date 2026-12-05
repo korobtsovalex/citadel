@@ -120,6 +120,14 @@ html,body { width:100%; height:100%; overflow:hidden; background:#101418; font-f
 /* выбор размера карты на стартовом экране */
 .sizeRow { display:flex; gap:8px; justify-content:center; align-items:center; margin-bottom:18px; }
 .sizeLbl { color:#cbbe9f; font-size:14px; font-weight:600; margin-right:2px; }
+/* ползунок скорости игры (1..10, по умолчанию 5) */
+.speedSlider { -webkit-appearance:none; appearance:none; width:150px; height:6px; border-radius:3px;
+  background:linear-gradient(90deg,#4a3417,#8a6a3a); outline:none; cursor:pointer; border:1px solid #6b4f2a; }
+.speedSlider::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; width:16px; height:16px; border-radius:50%;
+  background:radial-gradient(circle at 35% 35%,#ffe9b0,#c99b4a); border:2px solid #4a3417; box-shadow:0 1px 4px rgba(0,0,0,.6); }
+.speedSlider::-moz-range-thumb { width:16px; height:16px; border-radius:50%;
+  background:radial-gradient(circle at 35% 35%,#ffe9b0,#c99b4a); border:2px solid #4a3417; box-shadow:0 1px 4px rgba(0,0,0,.6); }
+#speedVal, #pauseSpeedVal { min-width:118px; text-align:left; }
 /* кнопки окна паузы */
 #resumeBtn, #quitBtn {
   background:linear-gradient(#b8892f,#8a5f1c); border:2px solid #ffd77a; border-radius:10px;
