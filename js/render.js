@@ -381,7 +381,7 @@ function drawDragon(ctx,u){
       const sc=h/refH;
       const fw=img.width*sc, fh=img.height*sc;
       ctx.save();
-      if(u.facing>0){ ctx.translate(u.x,0); ctx.scale(-1,1); ctx.translate(-u.x,0); }   // спрайт смотрит влево
+      if(u.facing<0){ ctx.translate(u.x,0); ctx.scale(-1,1); ctx.translate(-u.x,0); }   // спрайт смотрит ВПРАВО — зеркалим при полёте влево
       ctx.drawImage(img, u.x-fw/2, dy-fh, fw, fh);
       ctx.restore();
     }
