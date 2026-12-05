@@ -338,8 +338,7 @@ function queueTick(p, dt){
     const u=addUnit(p.id,item.type, sx+rnd(0,.45), sy+rnd(0,.45), home);
     if(UNIT[item.type].worker){
       // привлечённый крестьянин (кнопка Цитадели): сразу идёт работать
-      if(p.id===0) assignWorker(u);
-      else u.order={kind:'gather', tx:home.tx, ty:home.ty+home.fp+1}, u.needsPath=true;
+      assignWorker(u);
     } else {
       // найм воина забирает крестьянина: удаляем одного свободного
       let freed=false;
@@ -447,6 +446,7 @@ function ensurePath(u){
   const s=uTile(u);
   const path=findPath(s.x, s.y, tx, ty, u.owner);
   if(path && path.length>1){ u.path=path.slice(1); } else { u.path=[]; }
+  u._pv=G.pathVer|0;   // метка «путь сплетён на текущей версии карты» (см. stepAlong)
   u.needsPath=false; u.pathTimer=rnd(1.2,1.8);
 }
 // стоит ли юнит В непроходимой клетке (здание построили поверх / протолкнули)? — вытолкнуть
@@ -465,7 +465,7 @@ function unstickUnit(u){
 }
 function stepAlong(u, dt, speedTiles){
   // юнит оказался внутри здания/камня — вытолкнуть наружу и переплести путь
-  if(unstickUnit(u)){ u.anim='idle'; return !u.path; }
+  if(unstickUnit(u)){ u.anim='idle'; return false; }
   if(!u.path||!u.path.length){ u.anim='idle'; return true; }
   // здание построили/снесли ПОСЛЕ прокладки пути — маршрут устарел, переплести
   if(u._pv!==(G.pathVer|0)){ u._pv=G.pathVer|0; u.needsPath=true; u.path=null; return false; }
@@ -1248,7 +1248,7 @@ function combatTick(u, dt, famine){
     if(stepAlong(u,dt,speed)){ // дошли до точки — идём обратно
       o.alt=o.alt?0:1;
       const s=uTile(u); const path=findPath(s.x,s.y,o.alt?o.bx:o.ax,o.alt?o.by:o.ay,u.owner);
-      u.path=(path&&path.length>1)?path.slice(1):[]; u.needsPath=false;
+      u.path=(path&&path.length>1)?path.slice(1):[]; u.needsPath=false; u._pv=G.pathVer|0;
     } return;
   }
   if(o.kind==='stand'){

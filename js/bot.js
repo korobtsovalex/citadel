@@ -103,10 +103,10 @@ function botThinkEcon(){
   if(countBuilt(1,'ironsite')<1 && p.res.w>=60 && p.res.s>=30){ if(botBuildOrTrain('ironsite')) return true; }
   // склад при заполнении
   if(p.res.w>storageCap(1)*0.8){ if(botBuildOrTrain('store')) return true; }
-  // крестьяне: авто-прирост замка только до 10 — дальше бот сам «Привлекает» за еду
-  if(peasantCount(1)+p.trainQ.length<13 && canRecruitPeasant(1) && p.res.f>=120){ if(recruitPeasant(1)) return true; }
-  // найм — при здоровом запасе еды
+  // крестьяне: авто-прирост замка только до 10 — дальше бот сам «Привлекает» за еду.
+  // НИЖЕ найма воинов: вербовка не должна съедать продовольственный бюджет армии.
   if(p.res.f>=60 && peasantCount(1)-p.trainQ.length>=1){ if(trainStart(1,'spearman')) return true; }
+  if(peasantCount(1)+p.trainQ.length<13 && canRecruitPeasant(1) && p.res.f>=150){ if(recruitPeasant(1)) return true; }
   return false;
 }
 function botThinkDefense(){

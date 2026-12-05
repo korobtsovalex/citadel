@@ -20,6 +20,7 @@ const clean=()=>{ let map=genMap(); G=makeGame(map);
   for(let dx=-3;dx<=6;dx++)for(let dy=-3;dy<=6;dy++){ const i=(P0_BASE[1]+dy)*MAP+(P0_BASE[0]+dx); if(i>=0&&i<MAP*MAP){G.map[i]=TERRAIN.GRASS;G.deposit[i]=0;} }
   G.players[0].res={w:500,s:500,i:500,f:5000};
   G.players[0].popMax=50;   // жилья хватает — проверяем именно КАП 10, а не дома
+  G.bot.timer=1e9;          // бот спит: тест экономики P0, а не матча
   for(let i=0;i<5;i++) addUnit(0,'peasant',P0_BASE[0]+3+i*0.6,P0_BASE[1]+3,G.keep0); };
 
 /* 1. авто-прирост доходит до 10 и ОСТАНАВЛИВАЕТСЯ */
