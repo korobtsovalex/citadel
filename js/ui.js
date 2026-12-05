@@ -48,7 +48,7 @@ function buildBottombar(){
   for(const b of tabsEl.children) b.classList.toggle('active', b.dataset.tab===Game.activeTab);
 
   const btns=document.getElementById('buildButtons');
-  btns.className=(Game.activeTab==='econ')?'twoRows':'';   // 6 кнопок экономики — в 2 ряда
+  btns.className=(Game.activeTab==='econ'||Game.activeTab==='def')?'twoRows':'';   // экономика (6) и оборона (4) — в 2 ряда
   // пересобираем кнопки ТОЛЬКО когда содержимое реально изменилось (вкладка, режим,
   // доступность) — прежняя пересборка каждые 250мс сбрасывала :hover и кнопки моргали
   const items=Game.activeTab?BUILD_TABS[Game.activeTab].items:[];
