@@ -357,6 +357,70 @@ function initInput(){
     }
   });
 
+  // --- тач (сенсор): тап=выделение, рамка=выделение, долгое нажатие=приказ,
+  //     два пальца=панорама+пинч-зум. Desktop-мышь не затрагивается: preventDefault
+  //     на touchstart глушит синтетические mouse-события, поэтому доводим жесты сами.
+  let tMode=null, tStart=null, tTimer=0, pinch=null;
+  const TAP_MS=430, TAP_SLOP=10;
+  const tPos=ev=>{ const r=cv.getBoundingClientRect(), t=ev.touches[0]||ev.changedTouches[0]; return {x:t.clientX-r.left, y:t.clientY-r.top, cx:t.clientX, cy:t.clientY}; };
+  const tDist=ev=>{ const [a,b]=[ev.touches[0],ev.touches[1]]; return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY); };
+  const tMid=ev=>{ const r=cv.getBoundingClientRect(),[a,b]=[ev.touches[0],ev.touches[1]]; return {x:(a.clientX+b.clientX)/2-r.left,y:(a.clientY+b.clientY)/2-r.top}; };
+  const tClear=()=>{ tMode=null; tStart=null; pinch=null; clearTimeout(tTimer); };
+  // приказ «как ПКМ» в точке экрана (buildMode/patrol/attack/move — вся логика в issueCommand)
+  const tCommand=(x,y)=>{ issueCommand({clientX:x,clientY:y,shiftKey:false,preventDefault(){}}); };
+  cv.addEventListener('touchstart', e=>{
+    if(!Game.running) return;
+    e.preventDefault();
+    Game.sound && Game.sound.resume();
+    if(e.touches.length===2){
+      clearTimeout(tTimer); tMode='pinch';
+      pinch={d:tDist(e), zoom:Game.cam.zoom};
+      const m=tMid(e); const w=screenToWorld(m.x,m.y); pinch.wx=w.x; pinch.wy=w.y;
+      return;
+    }
+    const p=tPos(e); tMode='pending'; tStart=p;
+    tTimer=setTimeout(()=>{           // долгое нажатие = правый клик (приказ)
+      if(tMode!=='pending') return;
+      tCommand(p.cx,p.cy); tMode='consumed';
+    }, TAP_MS);
+  }, {passive:false});
+  cv.addEventListener('touchmove', e=>{
+    if(!Game.running) return;
+    e.preventDefault();
+    if(tMode==='pinch' && e.touches.length===2){
+      Game.cam.zoom=clamp(pinch.zoom*(tDist(e)/pinch.d),0.55,2.2);
+      const m=tMid(e); const w=screenToWorld(m.x,m.y);   // центр щипка держим на месте
+      Game.cam.x-= (w.x-pinch.wx); Game.cam.y-= (w.y-pinch.wy);
+      const cxm=MAP*TW/2+300, cym=MAP*TH+300;
+      Game.cam.x=clamp(Game.cam.x,-cxm,cxm); Game.cam.y=clamp(Game.cam.y,-300,cym);
+      return;
+    }
+    if(tMode!=='pending') return;
+    const p=tPos(e);
+    if(Math.hypot(p.x-tStart.x,p.y-tStart.y)<=TAP_SLOP) return;   // ещё в пределах тапа
+    clearTimeout(tTimer); tMode='box';                            // начали вести рамку
+    Game.drag={x0:tStart.x,y0:tStart.y,x1:p.x,y1:p.y, added:false};
+  }, {passive:false});
+  const tEnd=e=>{
+    if(!Game.running){ tClear(); return; }
+    clearTimeout(tTimer);
+    if(tMode==='box' && Game.drag){
+      const d=Game.drag; Game.drag=null;
+      boxSelect(d, false, false);
+      if(Game.sound && Game.sel.length) Game.sound.select();
+      refreshUI();
+    } else if(tMode==='pending' && tStart){      // короткий тап = левый клик
+      const p=tStart;
+      if(Game.pendingCmd==='patrol'){ doPatrol(p.x,p.y); }
+      else if(Game.buildMode){
+        const t=screenToTile(p.x,p.y); tryPlace(0,Game.buildMode,t.tx,t.ty); refreshUI();
+      } else { pickSingle(p.x,p.y,false); if(Game.sound&&Game.sel.length) Game.sound.select(); refreshUI(); }
+    }
+    tClear();
+  };
+  cv.addEventListener('touchend', tEnd, {passive:false});
+  cv.addEventListener('touchcancel', tClear, {passive:false});
+
   // мини-карта
   const mm=document.getElementById('minimap');
   let mmDrag=false;
@@ -369,6 +433,9 @@ function initInput(){
   mm.addEventListener('mousedown', e=>{ mmDrag=true; mmJump(e); });
   window.addEventListener('mousemove', e=>{ if(mmDrag) mmJump(e); });
   window.addEventListener('mouseup', ()=>mmDrag=false);
+  // мини-карта на сенсоре: тап/свайп — двигать камеру
+  mm.addEventListener('touchstart', e=>{ e.preventDefault(); mmJump(e.touches[0]); }, {passive:false});
+  mm.addEventListener('touchmove',  e=>{ e.preventDefault(); mmJump(e.touches[0]); }, {passive:false});
 
   // клавиатура
   window.addEventListener('keydown', e=>{

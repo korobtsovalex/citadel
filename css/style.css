@@ -1,7 +1,7 @@
 * { margin:0; padding:0; box-sizing:border-box; user-select:none; -webkit-user-select:none; }
 html,body { width:100%; height:100%; overflow:hidden; background:#101418; font-family:"Segoe UI",Arial,sans-serif; }
 #game { position:relative; width:100%; height:100%; }
-#world { display:block; width:100%; height:100%; cursor:crosshair; }
+#world { display:block; width:100%; height:100%; cursor:crosshair; touch-action:none; } /* тач-жесты игры ведёт сам (main.js): без двойного тапа-зума и прокрутки страницы */
 
 /* ---------- top bar ---------- */
 #topbar {
