@@ -222,7 +222,7 @@ function makeGame(map){
     //   phase 'none' → армия заново нарастает; при готовности бот выставляет
     //   лагерь-сбор ('rally'), предупреждает игрока, затем идёт на штурм ('assault').
     //   После отражения (армия редет) — снова 'none': получается волна за волной.
-    siege:{phase:'none', rally:null, timer:0, warned:false, wave:0},
+    siege:{phase:'none', rally:null, timer:0, warned:false, wave:0, nextWave:0},
     ruins:[],   // «Древние каменоломни» — захватываемые точки (см. placeRuins/ruinsTick)
     bandits:null,  // Лагерь Разбойников в центре (placeBanditCamp/banditCampTick)
     dragonTimer:rnd(480,720), dragonWarn:[],   // событие «Налёт дракона»: таймер + предупреждения за 5с

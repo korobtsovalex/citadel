@@ -3,14 +3,24 @@
 /* Сложность задаётся в Game.difficulty; бот = игрок 1. */
 
 const BOT_DIFF = {
-  easy:   {think:5,   gather:0.8,  buildSiege:false, atkNeed:9},
-  normal: {think:3,   gather:1.0,  buildSiege:true,  atkNeed:6},
-  hard:   {think:2,   gather:1.25, buildSiege:true,  atkNeed:6},
+  easy:   {think:5,   gather:0.8,  buildSiege:false, atkNeed:9,
+           siegeFirst:300, siegeExtra:6, rallyS:22, waveGap:90,  maxWaves:1},
+  normal: {think:3,   gather:1.0,  buildSiege:true,  atkNeed:6,
+           siegeFirst:240, siegeExtra:4, rallyS:20, waveGap:60,  maxWaves:3},
+  hard:   {think:2,   gather:1.25, buildSiege:true,  atkNeed:6,
+           siegeFirst:150, siegeExtra:2, rallyS:12, waveGap:25,  maxWaves:99},
 };
+/* Профиль осады по сложности (ТЗ-4):
+   siegeFirst — когда первая волна (сек); siegeExtra — насколько армия должна
+   превысить atkNeed для штурма; rallyS — стоянка лагерем; waveGap — передышка
+   между волнами; maxWaves — сколько волн водит бот (hard — почти без передышки
+   и волнами без конца). easy осаду по сути не водит (buildSiege:false). */
 
 function botApplyDifficulty(diff){
   const d=BOT_DIFF[diff]||BOT_DIFF.normal;
   G.bot.think=d.think; G.bot.gatherMult=d.gather; G.bot.buildSiege=d.buildSiege; G.bot.atkNeed=d.atkNeed;
+  G.bot.siegeFirst=d.siegeFirst; G.bot.siegeExtra=d.siegeExtra; G.bot.rallyS=d.rallyS;
+  G.bot.waveGap=d.waveGap; G.bot.maxWaves=d.maxWaves;
   G.players[1].gatherMult=d.gather;   // применяется в addResource
   G.players[0].gatherMult=1;
   G.bot.timer=1;
@@ -96,9 +106,10 @@ function botNearestOf(u,list){ let best=null,bd=1e18;
    3) армия редет ниже порога — отбой: «осада снята», бот снова наращивает
       силы и через некоторое время приходит следующая волна.
    Прорыв: разрушенные Ворота/Стены игрок видит по баннеру (см. destroyEntity). */
-const SIEGE_FIRST=240;      // сек — осады раньше 4:00 не бывает
-const SIEGE_EXTRA=4;        // армия >= atkNeed+EXTRA — готова к штурму
-const SIEGE_RALLY_S=20;     // стоянка лагерем до сигнала штурма
+const SIEGE_FIRST=240;      // сек — осады раньше 4:00 не бывает (профиль сложности может переопределить)
+const SIEGE_EXTRA=4;        // армия >= atkNeed+EXTRA — готова к штурму (fallback)
+const SIEGE_RALLY_S=20;     // стоянка лагерем до сигнала штурма (fallback)
+const SIEGE_GAP_S=60;       // передышка между волнами (fallback)
 function botRallyPoint(){
   const pk=b0(0), bk=b0(1); if(!pk) return null;
   const px=pk.tx+(pk.fp-1)/2, py=pk.ty+(pk.fp-1)/2;
@@ -113,8 +124,11 @@ function botSiegeTick(dt){
   const ek=b0(0); if(!ek) return;
   const army=botArmy().length, need=G.bot.atkNeed||6;
   if(s.phase==='none'){
-    if(G.bot.state!=='defense' && G.time>=SIEGE_FIRST && botHasBuilt('siege') && army>=need+SIEGE_EXTRA){
-      s.phase='rally'; s.timer=SIEGE_RALLY_S; s.warned=false; s.wave++;
+    // условия старта волны — из профиля сложности; после отбоя предыдущей волны
+    // действует передышка nextWave; лимит maxWaves ограничивает напор (hard — ∞)
+    if(G.bot.state!=='defense' && G.time>=(G.bot.siegeFirst||SIEGE_FIRST) && G.time>=s.nextWave &&
+       s.wave < (G.bot.maxWaves||99) && botHasBuilt('siege') && army>=need+(G.bot.siegeExtra!=null?G.bot.siegeExtra:SIEGE_EXTRA)){
+      s.phase='rally'; s.timer=G.bot.rallyS||SIEGE_RALLY_S; s.warned=false; s.wave++;
       s.rally=botRallyPoint();
       // лучников в башнях не срываем: иначе уйдёт приказ 'garrison', а garrisonB
       // останется — невидимый юнит зашагает по карте
@@ -147,10 +161,12 @@ function botSiegeTick(dt){
   }
   if(s.phase==='assault'){
     s.timer+=dt;
-    // армия тает — отбой, через время придёт следующая волна
+    // армия тает — отбой; передышка waveGap (профиль) до следующей волны.
+    // На харде волна может и не отступить (армия восстанавливается) — тогда
+    // «волна» просто продолжается, а штурмующие подкрепляются из тыла.
     if(s.timer>45 && army<need-2){
-      s.phase='none'; s.rally=null;
-      banner('Осада снята — противник отходит!','#8be08b',4);
+      s.phase='none'; s.rally=null; s.nextWave=G.time+(G.bot.waveGap||SIEGE_GAP_S);
+      banner(s.wave>=(G.bot.maxWaves||99)?'Осада снята — противник отходит!':'Противник перегруппировывается — жди новую волну...','#8be08b',4);
     }
   }
 }
@@ -230,7 +246,7 @@ function botCheckState(){
       // разумный штурм: каждому юниту своя роль и своя точка атаки.
       // Когда ОСАДА возможна (лагерь + время), армию НЕ бросаем сразу —
       // волну ведёт botSiegeTick: сбор лагерем, предупреждение, общий штурм.
-      if(!(botHasBuilt('siege') && G.time>=SIEGE_FIRST)) botAssignAttack(botArmy());
+      if(!(botHasBuilt('siege') && G.time>=(G.bot.siegeFirst||SIEGE_FIRST))) botAssignAttack(botArmy());
     } else if(st==='defense'){
       // дом под ударом — осадный лагерь сворачиваем (штурм уже в деле — тот продолжается)
       if(G.siege && G.siege.phase==='rally'){ G.siege.phase='none'; G.siege.rally=null; }
@@ -272,8 +288,38 @@ function botThinkEcon(){
   if(peasantCount(1)+p.trainQ.length<13 && canRecruitPeasant(1) && p.res.f>=150){ if(recruitPeasant(1)) return true; }
   return false;
 }
+/* Бот чинит укрепления (ТЗ-2): под осадой игрок может латать стену крестьянами,
+   бот — нет, и оборона «текла». Раз в шаг обороны: самое пострадавшее своё
+   укрепление (Цитадель/стена/башня/канонирка/ворота) ниже 60% — отправить до 3
+   свободных крестьян чинить, если хватает ресурсов. Рабочих не отрывать надолго:
+   берём простаивающих, при их отсутствии — до 2 добытчиков (issueRepair сам
+   вернёт их к работе после починки). */
+function botRepairDamaged(){
+  const p=G.players[1]; if(!p) return;
+  const fort=['keep','wall','tower','cannon','gate'];
+  let dmg=null,best=1;
+  for(const b of G.buildings){
+    if(b.owner!==1||!b.built||!fort.includes(b.type)) continue;
+    const frac=b.hp/b.maxHp; if(frac<best){best=frac;dmg=b;}
+  }
+  if(!dmg||best>=0.6) return;
+  // бригада уже латает это же укрепление — не дёргать каждый шаг мысли
+  for(const u of G.units) if(u.owner===1&&u.order.kind==='repair'&&u.order.bid===dmg.id) return;
+  const rc=repairCostOf(dmg); const miss=1-best;
+  const need={}; for(const k of ['w','s','i','f']) if(rc[k]) need[k]=Math.ceil(rc[k]*miss*0.5); // латаем половину разрыва за раз
+  if(!canAfford(1,need)) return;
+  const idle=G.units.filter(u=>u.owner===1&&u.type==='peasant'&&!u.garrisonB&&u.order.kind==='idle');
+  const crew=idle.slice(0,3);
+  if(crew.length<2){ // простаивающих мало — добираем до 2 добытчиков (вернутся сами)
+    const workers=G.units.filter(u=>u.owner===1&&u.type==='peasant'&&!u.garrisonB&&u.order.kind!=='idle'&&!crew.includes(u));
+    crew.push(...workers.slice(0,2-crew.length));
+  }
+  if(crew.length) issueRepair(crew,dmg);
+}
 function botThinkDefense(){
   const p=G.players[1];
+  // P0(починка): самое битое укрепление —латать крестьянами, если есть чем
+  botRepairDamaged();
   // P0: башни без лучников — завести гарнизон из свободных лучников
   const towers=G.buildings.filter(b=>b.owner===1&&b.type==='tower'&&b.built);
   for(const t of towers){
@@ -298,6 +344,7 @@ function botThinkDefense(){
 }
 function botThinkAttack(){
   const p=G.players[1];
+  botRepairDamaged();   // пока армия штурмует, база под ответным огнём — латать
   // приоритет выживания: еда в опасности -> строим ферму и выходим из штурма по ресурсам
   if(countBuilt(1,'farm')<2 && p.res.f<120 && p.res.w>=40){ if(botBuildOrTrain('farm')) return true; }
   // P1: есть Таран в очереди/на поле -> 2 Мечников прикрытия
@@ -344,7 +391,7 @@ function botControl(){
     } else if(idle.length){
       // классика без осадной машины (ранняя партия, нет Лагеря) — как раньше;
       // если осада возможна — ждём роста армии для волны, по одному не лезем
-      if(botHasBuilt('siege') && G.time>=SIEGE_FIRST){
+      if(botHasBuilt('siege') && G.time>=(G.bot.siegeFirst||SIEGE_FIRST)){
         const bk=b0(1);
         if(bk){ const p=botFreeAround(bk.tx-2,bk.ty-2); for(const u of idle) issueHold(u,p); }
       } else botAssignAttack(idle);

@@ -43,6 +43,7 @@ jobs:
           node tools/dragoncheck.js
           node tools/peasantcheck.js
           node tools/repaircheck.js
+          node tools/botrepaircheck.js
           node tools/priocheck.js
           node tools/retaliatecheck.js
           node tools/rivercheck.js
