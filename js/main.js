@@ -465,7 +465,6 @@ function initInput(){
         else if(e.altKey){ const t=['peasant','spearman','archer','swordsman'][+k-1]; if(t) trySelByType(t); }
         else groupRecall(k);
       }
-      if(k==='o' && G && !G.over) summonDragon(0);   // «Налёт»: дракон к моей Цитадели (тест/песочница)
     }
   });
   window.addEventListener('keyup', e=>{ Game.keys[e.key.toLowerCase()]=false; });

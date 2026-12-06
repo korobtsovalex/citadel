@@ -103,6 +103,8 @@ html,body { width:100%; height:100%; overflow:hidden; background:#101418; font-f
   position:absolute; inset:0; background:rgba(6,8,12,.78); z-index:20;
   display:flex; align-items:center; justify-content:center;
 }
+/* стартовое окно шире остальных на 40% (560px → 784px): подсказок и настроек много */
+#startScreen .panelBox { max-width:784px; }
 .panelBox {
   background:linear-gradient(#3a2d1c,#221708); border:3px solid #8a6a3a; border-radius:16px;
   padding:34px 44px; color:#f0e2c0; text-align:center; max-width:560px; box-shadow:0 10px 40px rgba(0,0,0,.8);
