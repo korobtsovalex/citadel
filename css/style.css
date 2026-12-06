@@ -19,7 +19,7 @@ html,body { width:100%; height:100%; overflow:hidden; background:#101418; font-f
 
 /* ---------- bottom bar (одна полоса вдоль нижнего края, на свитке UI_score) ---------- */
 #bottombar {
-  position:absolute; bottom:8px; left:8px; right:8px; /* мини-карта уехала вправо-вверх — полоса на всю ширину */
+  position:absolute; bottom:0; left:8px; right:8px; /* прижата к самому низу экрана; мини-карта вправо-вверх — полоса на всю ширину */
   display:flex; align-items:center; gap:8px; z-index:5;
   padding:2px;
   /* фон-свиток UI_score под панелями. Ширина рамки выбрана ПРОПОРЦИОНАЛЬНО
@@ -28,14 +28,17 @@ html,body { width:100%; height:100%; overflow:hidden; background:#101418; font-f
      fill — центр (сплошной пергамент) закрашивает всю панель, поле не просвечивает;
      прозрачно только там, где на исходнике был белый фон. */
   border-style: solid;
-  border-width: 26px 34px 22px 34px;
+  border-width: 26px 34px 13px 34px;   /* низ ужат: кнопки сидят ближе к краю свитка/экрана */
   /* ВАЖНО: ключевое слово fill идёт СРАЗУ после срезов 9-slice (до repeat).
      «… 94 118 72 117 stretch fill» — невалидный синтаксис: вся декларация
      отбрасывается, border-image становится none и рамка рисуется currentColor
      (чёрный прямоугольник). fill закрашивает центр свитка — поле не просвечивает;
      прозрачно только там, где на исходнике был белый фон. ?v= — сброс кеша картинки. */
-  -webkit-border-image: url("../assets/UI_score.png") 94 118 72 117 fill stretch;
-          border-image: url("../assets/UI_score.png") 94 118 72 117 fill stretch;
+  /* UI_score_50.png — тот же свиток, но alpha×0.5 (полупрозрачный, см.
+     tools/make_transparent_scroll.py): панель просвечивает поле, КНОПКИ при
+     этом остаются читаться — opacity на панели затемнил бы и их. */
+  -webkit-border-image: url("../assets/UI_score_50.png?v=68") 94 118 72 117 fill stretch;
+          border-image: url("../assets/UI_score_50.png?v=68") 94 118 72 117 fill stretch;
   overflow-x:auto; overflow-y:hidden; scrollbar-width:none;   /* страховка на узком экране */
 }
 #bottombar::-webkit-scrollbar { display:none; }
