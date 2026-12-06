@@ -145,18 +145,23 @@ function botScoutTick(dt){
   // разведчик шлётся только «боевым» ботом (botApplyDifficulty вызван): смоук-тесты
   // с ручным G.bot без инициализации не должны получать лишние приказы юнитам
   if(typeof G.bot.scoutTimer!=='number') return;
-  const r=G.bot.recon||(G.bot.recon={army:null,t:-999});
+  const r=G.bot.recon||(G.bot.recon={army:null,vet:0,t:-999});
   const sc=G.bot.scout && G.unitsById[G.bot.scout.id];
   if(sc && sc.hp>0 && !sc.garrisonB){
     const ek=b0(0);
     if(ek){
       const kc=buildingCenter(ek);
-      let n=0;
+      // радиус «глаз на месте»: ранг засчитываем только если разведчик физически
+      // рядом с ветераном (число армии — по-прежнему от базы в радиусе 10)
+      const rr2=(UNIT[sc.type].sight||6)*TILEPX;
+      let n=0, vet=0;
       for(const u of G.units){
         if(u.owner!==0||UNIT[u.type].worker||u.garrisonB||u.flying) continue;
         if(Math.hypot(u.x-kc.x,u.y-kc.y)<=10*TILEPX) n++;
+        if(u.rank && Math.hypot(u.x-sc.x,u.y-sc.y)<=rr2 && u.rank>vet) vet=u.rank;
       }
-      r.army=n; r.t=G.time;
+      r.army=n; if(vet>r.vet||G.time-r.t>90) r.vet=vet;   // ветераны: берём максимум из свежих наблюдений
+      r.t=G.time;
     }
     return;
   }
@@ -172,12 +177,37 @@ function botScoutTick(dt){
   issueMove([u], k.tx, k.ty, false);   // обычный марш, не attack-move: по дороге не ввязывается
   G.bot.scout=u; G.bot.scoutTimer=50;
 }
+/* Контрпик (ТЗ-10): бот смотрит на то, что ВИДИТ его собственный туман войны
+   (fogVisible игрока 1 — без чтения скрытых данных), и подбирает против
+   доминирующего типа: мечники бьют лучников (rangedResist 50%), копейщики —
+   мечников (bonus 1.5), лучники — копейщиков (bonus 1.5). Доминирующим считаем
+   тип, которого у игрока в поле видно больше половины боеспособных. */
+function botEnemyCounter(){
+  const fv=G.players[1].fogVisible;
+  const c={archer:0, spearman:0, swordsman:0}; let tot=0;
+  for(const u of G.units){
+    if(u.owner!==0||u.garrisonB||u.flying||UNIT[u.type].worker) continue;
+    const t=uTile(u), ti=clamp(Math.round(t.y),0,MAP-1)*MAP+clamp(Math.round(t.x),0,MAP-1);
+    if(!fv[ti]) continue;
+    if(c[u.type]==null) continue;
+    c[u.type]++; tot++;
+  }
+  if(tot<3) return null;                                    // армия мелкая — контрить нечего
+  if(c.swordsman/tot>=0.5) return 'spearman';               // мечевой кулак -> пики
+  if(c.archer/tot>=0.5)    return 'swordsman';              // лучницы -> мечи (резист)
+  if(c.spearman/tot>=0.5)  return 'archer';                 // фаланга -> стрелы
+  return null;
+}
 // Порог атаки с поправкой на разведку: только свежее наблюдение (<90с).
 function botEffNeed(){
   const base=G.bot.atkNeed||6;
   const r=G.bot.recon;
   if(!r||r.army==null||G.time-r.t>90) return base;
-  return clamp(base + (r.army>8?3 : r.army>5?1 : r.army<=1?-1 : 0), 4, 20);
+  // численность (как раньше) + ветераны: разведчик видел ранги у ваших юнитов —
+  // каждый ранг дороже простого юнита, порог растёт дополнительно (ТЗ-11)
+  const num = r.army>8?3 : r.army>5?1 : r.army<=1?-1 : 0;
+  const vetBonus = (r.vet||0);
+  return clamp(base + num + vetBonus, 4, 24);
 }
 
 /* ============ ОСАДА: волны штурма ============
@@ -423,7 +453,9 @@ function botThinkDefense(){
   // P1: стена разрушена (построено больше, чем стоит целых) и хватает камня -> Стена
   const walls=G.buildings.filter(b=>b.owner===1&&b.type==='wall').length;
   if(G.stats[1].wallsBuilt>walls && p.res.s>=20 && p.res.w>=10){ if(botBuildOrTrain('wall')) return true; }
-  // P2/P3: найм — порядок по «смеси» личности (без личности — как раньше:
+  // P2: КОНТРПИК — пока туман показывает доминирующий тип игрока, нанимаем против него
+  const ctrD=botEnemyCounter(); if(ctrD && trainStart(1,ctrD)) return true;
+  // P3: найм — порядок по «смеси» личности (без личности — как раньше:
   // лучник, мечник, копейщик)
   const mix=G.bot.mix;
   if(mix && mix.spear>(mix.archer||0)){
@@ -457,6 +489,8 @@ function botThinkAttack(){
   // «Жадина»: большой осадный кулак — сверх таранов копит катапульты (базовый
   // бот их не нанимает)
   if(G.bot.extraSiege && G.bot.buildSiege && botHasBuilt('siege') && botCountType('catapult')<2 && trainStart(1,'catapult')) return true;
+  // КОНТРПИК: видимый доминирующий тип игрока > найм против него (см. botEnemyCounter)
+  const ctrA=botEnemyCounter(); if(ctrA && trainStart(1,ctrA)) return true;
   // P3: тратить лишние ресурсы на пехоту — порядок по «смеси» личности
   // (без личности — прежний порядок: лучник, копейщик, мечник)
   const mixA=G.bot.mix;

@@ -655,6 +655,19 @@ function drawMinimap(){
     const bt=pxToTile(G.bandits.x,G.bandits.y), bi=Math.round(bt.y)*MAP+Math.round(bt.x);
     if(bi>=0&&bi<MAP*MAP&&(p.fogExplored[bi]||p.fogVisible[bi])){ mc.fillStyle='#a05ce0'; mc.fillRect(Math.round(bt.x*S)-2,Math.round(bt.y*S)-2,5,5); }
   }
+  // ТРЕВОГА: атакованные мои здания пульсируют красным кольцом (последний удар
+  // < 6с назад) — видно, где именно идёт бой, даже если камера далеко
+  {
+    const pulse=0.5+0.5*Math.sin(G.time*7);
+    for(const b of G.buildings){
+      if(b.owner!==0||!b.built) continue;
+      if(G.time-(b.lastHit||-99)>6) continue;
+      const i=b.ty*MAP+b.tx; if(!p.fogExplored[i]) continue;
+      const cx=(b.tx+(b.fp-0.5))*S, cy=(b.ty+(b.fp-0.5))*S;
+      mc.strokeStyle=`rgba(255,60,40,${(0.45+0.55*pulse).toFixed(2)})`;
+      mc.lineWidth=2; mc.beginPath(); mc.arc(cx,cy,4+2.6*pulse,0,Math.PI*2); mc.stroke();
+    }
+  }
   // осадный лагерь противника — виден по разведке; при штурме пульсирует
   if(G.siege && G.siege.phase!=='none' && G.siege.rally){
     const rt=G.siege.rally;

@@ -167,7 +167,7 @@ function newGame(diff){
   placeRuins();
   placeBanditCamp();
   // стартовые здания бота чуть позже появятся по его логике
-  Game.sel=[]; Game.buildMode=null; Game.pendingCmd=null;
+  Game.sel=[]; Game.buildMode=null; Game.pendingCmd=null; Game.wallDrag=null;
   botApplyDifficulty(diff);
   botPickPersona();   // характер бота: «Черепаха» / «Рывок» / «Жадина»
   // раскрыть характер соперника — игрок заранее понимает, к чему готовиться
@@ -238,6 +238,37 @@ function handleKeys(dt){
 }
 
 /* ---------- конец матча ---------- */
+/* ---------- рекорды (localStorage, ТЗ-17) ---------- */
+/* Быстрая победа — по сложности (лечь с «лёгким» и сравнить честнее);
+   «без потерь» — самый быстрый выигрыш с 0 потерь; «волны» — сколько осадных
+   волн бота дожил матч. Обновляются только валидным финалом (победа/поражение). */
+const Records = {
+  data:{ fastWin:{easy:null,normal:null,hard:null}, flawless:null, waves:0 },
+  load(){ try{ const raw=localStorage.getItem('castle.records'); if(raw){ const d=JSON.parse(raw);
+      Object.assign(this.data,d); this.data.fastWin=Object.assign({easy:null,normal:null,hard:null},d.fastWin); } }catch(e){} },
+  save(){ try{ localStorage.setItem('castle.records', JSON.stringify(this.data)); }catch(e){} },
+};
+// возвращает списокAchievements {label, isNew} для экрана конца
+function recordResults(win, s){
+  const out=[]; const R=Records.data;
+  const DNAME={easy:'лёгк.',normal:'норм.',hard:'сл.'};
+  if(win){
+    const diff=(Game.difficulty in R.fastWin) ? Game.difficulty : 'normal';
+    const cur=R.fastWin[diff];
+    if(cur==null || G.time<cur){ R.fastWin[diff]=Math.floor(G.time); out.push({label:'⚡ Самая быстрая победа ('+DNAME[diff]+'): '+fmtTime(G.time), isNew:true}); }
+    else out.push({label:'🏅 Быстрая победа ('+DNAME[diff]+'): '+fmtTime(cur), isNew:false});
+    if(s.lost===0){
+      const f=R.flawless;
+      if(f==null || G.time<f.t){ R.flawless={t:Math.floor(G.time), diff}; out.push({label:'🛡 Победа без потерь! Новый рекорд: '+fmtTime(G.time), isNew:true}); }
+      else out.push({label:'🛡 Без потерь (рекорд: '+fmtTime(f.t)+')', isNew:false});
+    }
+  }
+  const w=G.siege?G.siege.wave:0;
+  if(w>R.waves){ R.waves=w; out.push({label:'🌊 Волн пережито: '+w+' — новый рекорд!', isNew:true}); }
+  else if(R.waves>0) out.push({label:'🌊 Рекорд волн: '+R.waves, isNew:false});
+  Records.save();
+  return out;
+}
 function onGameOver(){
   Game.running=false;
   Game.sound && Game.sound.stopMusic(1.2);
@@ -245,12 +276,14 @@ function onGameOver(){
   document.getElementById('endTitle').textContent=win?'ПОБЕДА':'ПОРАЖЕНИЕ';
   document.getElementById('endTitle').style.color=win?'#8be08b':'#ff7a6b';
   const s=G.stats[0];
+  const ach = recordResults(win, s).map(a=>`<div style="${a.isNew?'color:#ffd77a':'color:#b8ad92'}">${a.label}</div>`).join('');
   document.getElementById('endStats').innerHTML=
     `Время матча: <b>${fmtTime(G.time)}</b><br>`+
     `Построено зданий: <b>${s.built}</b><br>`+
     `Уничтожено врагов: <b>${s.killed}</b><br>`+
     `Потери: <b>${s.lost}</b><br>`+
-    `Армия на конец: <b>${armyCount(0)}</b> против <b>${armyCount(1)}</b>`;
+    `Армия на конец: <b>${armyCount(0)}</b> против <b>${armyCount(1)}</b>`+
+    (ach?`<div style="margin-top:10px;border-top:1px solid rgba(255,215,122,.35);padding-top:8px">${ach}</div>`:'');
   document.getElementById('endScreen').classList.remove('hidden');
 }
 function fmtTime(t){ t=Math.floor(t); return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0'); }
@@ -293,7 +326,10 @@ function initInput(){
       if(Game.buildMode){
         const t=screenToTile(mx,my);
         const b=tryPlace(0,Game.buildMode,t.tx,t.ty);
-        if(b && (e.shiftKey===false)) { /* удерживать режим для серии по Shift */ Game.buildMode=null; }
+        // Стена: режим НЕ глушим — старт drag-цепочки (тяни ЛКМ — стена растёт
+        // по тайлам; Esc/ПКМ — отмена). Остальные постройки — как раньше.
+        if(Game.buildMode==='wall'){ Game.wallDrag={tx:t.tx,ty:t.ty}; }
+        else if(!e.shiftKey) Game.buildMode=null;
         refreshUI();
         return;
       }
@@ -312,11 +348,20 @@ function initInput(){
     const r=cv.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top;
     const t=screenToTile(mx,my);
     Game.hoverTile=(t.tx>=0&&t.ty>=0&&t.tx<MAP&&t.ty<MAP)?{tx:t.tx,ty:t.ty}:null;
+    // drag-стена: каждый новый тайл под курсором — следующая секция цепочки
+    if(Game.wallDrag && Game.buildMode==='wall' && Game.hoverTile){
+      const w=Game.wallDrag;
+      if(w.tx!==t.tx||w.ty!==t.ty){
+        if(tryPlace(0,'wall',t.tx,t.ty) && Game.sound) Game.sound.place();
+        w.tx=t.tx; w.ty=t.ty;
+      }
+    }
     if(Game.drag){ Game.drag.x1=mx; Game.drag.y1=my; }
   });
   window.addEventListener('mouseup', e=>{
     if(e.button===1){ Game.mPan=null; return; }
     if(e.button!==0) return;
+    if(Game.wallDrag){ Game.wallDrag=null; refreshUI(); return; }   // конец drag-стены
     if(Game.drag){
       const d=Game.drag; Game.drag=null;
       const r=cv.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top;
@@ -370,6 +415,8 @@ function initInput(){
   const tDist=ev=>{ const [a,b]=[ev.touches[0],ev.touches[1]]; return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY); };
   const tMid=ev=>{ const r=cv.getBoundingClientRect(),[a,b]=[ev.touches[0],ev.touches[1]]; return {x:(a.clientX+b.clientX)/2-r.left,y:(a.clientY+b.clientY)/2-r.top}; };
   const tClear=()=>{ tMode=null; tStart=null; pinch=null; clearTimeout(tTimer); };
+  // (Game.wallDrag чистится в tEnd/mouseup — он вне tClear, чтобы не ронять
+  //  мышиную drag-цепочку случайным touchcancel)
   // приказ «как ПКМ» в точке экрана (buildMode/patrol/attack/move — вся логика в issueCommand)
   const tCommand=(x,y)=>{ issueCommand({clientX:x,clientY:y,shiftKey:false,preventDefault(){}}); };
   cv.addEventListener('touchstart', e=>{
@@ -399,10 +446,25 @@ function initInput(){
       Game.cam.x=clamp(Game.cam.x,-cxm,cxm); Game.cam.y=clamp(Game.cam.y,-300,cym);
       return;
     }
+    // свайп стеной: каждый новый тайл под пальцем — следующая секция цепочки
+    if(tMode==='wallDrag'){
+      if(Game.buildMode!=='wall'||!Game.wallDrag) return;
+      const wp=tPos(e), wt=screenToTile(wp.x,wp.y), w=Game.wallDrag;
+      if(w.tx!==wt.tx||w.ty!==wt.ty){ if(tryPlace(0,'wall',wt.tx,wt.ty)&&Game.sound)Game.sound.place(); w.tx=wt.tx; w.ty=wt.ty; }
+      return;
+    }
     if(tMode!=='pending') return;
     const p=tPos(e);
     if(Math.hypot(p.x-tStart.x,p.y-tStart.y)<=TAP_SLOP) return;   // ещё в пределах тапа
-    clearTimeout(tTimer); tMode='box';                            // начали вести рамку
+    clearTimeout(tTimer);
+    if(Game.buildMode==='wall'){
+      // старт свайпа стеной: ставим первую секцию, дальше — по движению пальца
+      tMode='wallDrag';
+      const t=screenToTile(p.x,p.y); Game.wallDrag={tx:t.tx,ty:t.ty};
+      if(tryPlace(0,'wall',t.tx,t.ty)&&Game.sound)Game.sound.place();
+      return;
+    }
+    tMode='box';                                                  // начали вести рамку
     Game.drag={x0:tStart.x,y0:tStart.y,x1:p.x,y1:p.y, added:false};
   }, {passive:false});
   const tEnd=e=>{
@@ -413,6 +475,8 @@ function initInput(){
       boxSelect(d, false, false);
       if(Game.sound && Game.sel.length) Game.sound.select();
       refreshUI();
+    } else if(tMode==='wallDrag'){
+      Game.wallDrag=null; refreshUI();   // конец свайпа стеной (режим остаётся для нового свайпа)
     } else if(tMode==='pending' && tStart){      // короткий тап = левый клик
       const p=tStart;
       if(Game.pendingCmd==='patrol'){ doPatrol(p.x,p.y); }
@@ -423,7 +487,7 @@ function initInput(){
     tClear();
   };
   cv.addEventListener('touchend', tEnd, {passive:false});
-  cv.addEventListener('touchcancel', tClear, {passive:false});
+  cv.addEventListener('touchcancel', e=>{ Game.wallDrag=null; tClear(); }, {passive:false});
 
   // мини-карта
   const mm=document.getElementById('minimap');
@@ -447,7 +511,7 @@ function initInput(){
     if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){ Game.keys[k]=true; e.preventDefault(); }
     if(k==='escape'){
       if(Game.running){ togglePause(); return; }   // Esc в бою — окно настроек + пауза
-      Game.buildMode=null; Game.pendingCmd=null; refreshUI();
+      Game.buildMode=null; Game.pendingCmd=null; Game.wallDrag=null; refreshUI();
     }
     if(k==='f' && !Game.paused && Game.activeTab==='econ'){ Game.buildMode=(Game.buildMode==='farm'?null:'farm'); refreshUI(); }
     // R — поворот стены/ворот на 90° (в режиме установки — призрак, иначе — выбранную стену)
@@ -663,6 +727,7 @@ function trackBarHeight(){
 function boot(){
   // настройки из localStorage — до инициализации контролов, чтобы отразить их в UI
   Settings.load();
+  Records.load();   // рекорды/достижения — на экран финала
   Game.sound=makeSound();
   Game.sound.setMuted(!Settings.data.sound);
   initRender();
