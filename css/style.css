@@ -86,8 +86,12 @@ html,body { width:100%; height:100%; overflow:hidden; background:#101418; font-f
 #minimap { background:#101418; cursor:pointer; width:166px; height:166px; display:block; }
 
 /* ---------- selection info ---------- */
+/* «Найм/выделение» стоит НАД нижней панелью. Прежний фиксированный отступ
+   (158px) панель перекрывала, когда вырастала: 2 ряда кнопок обороны/экономики
+   или высокий список контекстной колонки (Кузница, найм у Цитадели).
+   --barH — фактическая высота #bottombar, её поддерживает JS (ResizeObserver). */
 #selInfo {
-  position:absolute; left:10px; bottom:158px; color:#ffe9b0; font-size:12px; z-index:4;
+  position:absolute; left:10px; bottom:calc(var(--barH,124px) + 14px); color:#ffe9b0; font-size:12px; z-index:4;
   background:rgba(20,14,6,.75); border:1px solid #7a5c33; border-radius:8px; padding:5px 10px; max-width:320px;
 }
 

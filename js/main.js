@@ -484,11 +484,25 @@ function doPatrol(mx,my){
   refreshUI();
 }
 
+/* ---------- привязка #selInfo к высоте нижней панели ----------
+   Панель растёт: вкладки «Экономика/Оборона» — 2 ряда кнопок, контекстная
+   колонка (Кузница/найм у Цитадели) — до 128px. Фиксированный отступ
+   подсказку перекрывало — держим --barH по фактической высоте панели. */
+function trackBarHeight(){
+  const bar=document.getElementById('bottombar');
+  if(!bar) return;
+  const set=()=>document.documentElement.style.setProperty('--barH', bar.offsetHeight+'px');
+  if(typeof ResizeObserver!=='undefined'){ new ResizeObserver(set).observe(bar); }
+  else { window.addEventListener('resize', set); }
+  set();
+}
+
 /* ---------- загрузочный экран / старт ---------- */
 function boot(){
   Game.sound=makeSound();
   initRender();
   initInput();
+  trackBarHeight();
   // кнопки старта
   document.querySelectorAll('.diffBtn').forEach(b=>{
     b.onclick=()=>{ document.querySelectorAll('.diffBtn').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); Game.difficulty=b.dataset.diff; };
