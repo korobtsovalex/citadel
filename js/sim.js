@@ -1066,10 +1066,12 @@ function peasantTick(u, dt, famine){
       u.anim=(Math.floor(u.animT*(gdef.period<4?3:2.4))%2===0)?3:4; u.moving=false;
       u.workT-=dt;
       if(u.workT<=0){
-        // «Усиленные топоры и кирки»: +25% к добыче дерева/камня (железо — нет)
+        // «Усиленные топоры и кирки»: +25% ДОБЫЧИ ЗА ВЗМАХ дерева/камня (железо — нет).
+        // Бонус в объёме за взмах, а не в темпе: партии «2+2+2=6» становятся
+        // «2.5×3≈8» — рост виден по всплывающим цифрам при сдаче (в темпе — нет).
         const toolMul=(o.terrain===TERRAIN.FOREST||o.terrain===TERRAIN.ROCK)?1+0.25*(G.up[u.owner].tools||0):1;
-        u.workT=gdef.period/toolMul*(famine?2:1);
-        const got=drainTile(ti,gdef.rate);   // ровно столько, сколько осталось в тайле
+        u.workT=gdef.period*(famine?2:1);
+        const got=drainTile(ti,gdef.rate*toolMul);   // ровно столько, сколько осталось в тайле
         if(got<=0){ const alt=findGatherTile(u.owner,o.terrain,u.x,u.y,10);
           if(alt>=0){ o.ti=alt; u.path=null; u.needsPath=true; } else assignWorker(u); return; }
         if(!u.carry) u.carry={res:gdef.res, amt:0};
