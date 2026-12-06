@@ -12,6 +12,12 @@ const harness=`
 let map=genMap(); G=makeGame(map);
 G.keep0=addBuilding(0,'keep',P0_BASE[0],P0_BASE[1]);
 G.keep1=addBuilding(1,'keep',P1_BASE[0],P1_BASE[1]);
+/* ДЕТЕРМИНИРОВАННОСТЬ: случайный genMap() иногда ставит лес/скалы в зоне
+   30..35, unstickUnit сдвигает лучника при первом simTick, и башня попадает
+   за радиус rBuild (range+2) — тогда цель «крестьянин» вместо башни.
+   Выравниваем поляну под сценарий (как flat() в cannoncheck). */
+for(let ty=20;ty<=52;ty++) for(let tx=20;tx<=52;tx++){ const i=ty*MAP+tx; G.map[i]=TERRAIN.GRASS; G.deposit[i]=0; }
+G.bot.timer=1e9; G.dragonTimer=1e9;
 const u=addUnit(1,'archer',30,30,G.keep1);
 const pes=addUnit(0,'peasant',31,30,G.keep0);
 const farm=addBuilding(0,'farm',33,30,G.keep0); farm.built=true;

@@ -43,6 +43,8 @@ jobs:
           node tools/dragoncheck.js
           node tools/peasantcheck.js
           node tools/repaircheck.js
+          node tools/priocheck.js
+          node tools/retaliatecheck.js
       - uses: actions/configure-pages@v6.0.0
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
