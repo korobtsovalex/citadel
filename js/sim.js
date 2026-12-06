@@ -5,7 +5,9 @@ const BUILD = {
   keep:    {name:'Цитадель', cat:'none', cost:{}, time:0, hp:2500, fp:2, img:'castle', flip:false, scale:3.4, pop:5, vision:10, armor:5, repCost:{w:125,s:250}},
   house:   {name:'Хижина', cat:'econ', cost:{w:30}, time:8, hp:200, fp:1, img:'hizhina', flip:false, scale:.68, pop:5, vision:4, armor:5},
   store:   {name:'Склад/Амбар', cat:'econ', cost:{w:50}, time:10, hp:300, fp:1, img:'ambar', flip:false, scale:.8, vision:4, store:500, armor:5},
-  farm:    {name:'Ферма', cat:'econ', cost:{w:40}, time:10, hp:250, fp:1, img:'farm', flip:false, scale:.8, vision:4, workers:2, res:'f', rate:5, period:5, needT:TERRAIN.FERTILE, armor:5},
+  // Ферма: период взмаха 7.1с (−30% к добыче еды, было 5с; rate не трогаем —
+  // он задаёт и размер партии на сдачу, иначе потерялась бы лишняя возка)
+  farm:    {name:'Ферма', cat:'econ', cost:{w:40}, time:10, hp:250, fp:1, img:'farm', flip:false, scale:.8, vision:4, workers:2, res:'f', rate:5, period:7.1, needT:TERRAIN.FERTILE, armor:5},
   // Лесопилка/каменоломня/рудник — ПУНКТЫ СДАЧИ: строятся в любом месте,
   // крестьяне сами рубят лес / добывают руду и приносят сюда. Ёмкости не имеют.
   sawmill: {name:'Лесопилка', cat:'econ', cost:{w:30}, time:8, hp:250, fp:1, img:'wood_cutter', flip:false, scale:.8, vision:4, dropFor:'w', armor:5},
