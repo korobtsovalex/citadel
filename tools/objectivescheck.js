@@ -81,6 +81,8 @@ r.push((bl.ok?'PASS':'FAIL:afford')+'  14 upgrade purchasable');
 // прямой замер урона пехоты до/после
 const spTgt=()=>{ const t=addUnit(1,'spearman',26,26,null); return t; };
 const sw1=addUnit(0,'swordsman',26,27,null); sw1.atkCd=0;
+G.players[0].res={w:9999,s:9999,i:9999,f:9999};   // блок кузницы проверяет ЭФФЕКТ апгрейда,
+   // а не доступность: цены удвоены, стартового запаса + награды разбойников стало мало (masonry 240🪨)
 let tg=spTgt(); const hp0=tg.hp; applyHit('swordsman',0,tg,false,sw1); const dmg0=hp0-tg.hp;
 applyUpgrade(0,'blade');
 tg=spTgt(); const hp1=tg.hp; applyHit('swordsman',0,tg,false,sw1); const dmg1=hp1-tg.hp;
