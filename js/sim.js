@@ -33,7 +33,7 @@ const BUILD = {
 
 const UNIT = {
   // mass — «масса» для расталкивания: тяжёлые не уступают лёгким, таран не сдвинуть
-  peasant:  {name:'Крестьянин', cost:{}, time:0, hp:40, dmg:3, as:.9, range:0, speed:1.9, armor:0, worker:true, sight:6, sprite:'settleman', scale:.05, sel:16, mass:.8},
+  peasant:  {name:'Крестьянин', cost:{}, time:0, hp:40, dmg:6, as:.9, range:0, speed:1.9, armor:0, worker:true, sight:6, sprite:'settleman', scale:.05, sel:16, mass:.8},   // удар 6 (DPS ~6.7) — толпа крестьян реально отбивается
   spearman: {name:'Копейщик', cost:{f:20,w:15}, time:6, hp:80, dmg:12, as:1.2, range:0, speed:1.6, armor:2, sight:7, sprite:'spiker', scale:.052, sel:16, bonus:{swordsman:1.5}, mass:1},
   archer:   {name:'Лучник', cost:{f:25,w:25}, time:8, hp:60, dmg:10, as:1.5, range:5, speed:1.2, armor:1, sight:8, sprite:'asher', scale:.058, sel:16, bonus:{spearman:1.5}, mass:.9},
   swordsman:{name:'Мечник', cost:{f:40,i:30}, time:12, hp:180, dmg:20, as:1.4, range:0, speed:.75, armor:6, sight:7, sprite:'swordman', scale:.056, sel:18, rangedResist:.5, mass:1.5},
