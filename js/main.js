@@ -12,6 +12,7 @@ const Game = {
 /* ---------- звук (WebAudio, без файлов) ---------- */
 function makeSound(){
   let ac=null, muted=false;
+  let musicNodes=null;   // узлы фонового дроны (см. startMusic)
   const ctx=()=>{ if(!ac){ try{ac=new (window.AudioContext||window.webkitAudioContext)();}catch(e){} } return ac; };
   function blip(freq,dur,type,vol){ const a=ctx(); if(!a||muted) return;
     const o=a.createOscillator(), g=a.createGain();
@@ -39,7 +40,7 @@ function makeSound(){
   }
   return {
     resume(){ const a=ctx(); if(a&&a.state==='suspended')a.resume(); },
-    setMuted(m){ muted=!!m; },
+    setMuted(m){ muted=!!m; if(musicNodes){ const a=ctx(); if(a) musicNodes.g.gain.setTargetAtTime(m?0:0.035, a.currentTime, 0.25); } },
     click(){ blip(520,0.07,'square',0.04); },
     place(){ blip(300,0.12,'triangle',0.06); },
     // --- боевые эффекты: вызываются из sim.js через sndFx (с глобальным троттлингом) ---
@@ -75,6 +76,27 @@ function makeSound(){
       g2.gain.setValueAtTime(0.0001,t); g2.gain.exponentialRampToValueAtTime(0.07,t+0.15);
       g2.gain.setValueAtTime(0.07,t+0.6); g2.gain.exponentialRampToValueAtTime(0.0001,t+0.95);
       o2.connect(g2); g2.connect(a.destination); o2.start(t); o2.stop(t+1);
+    },
+    // --- фоновая музыка: процедурный ледяной дрон (WebAudio, без файлов) ---
+    // Два расстроенных осциллятора-«пилы» в низком регистре через низкочастотный
+    // фильтр с медленным LFO — тихий гул «осаждённой крепости». Запускается при
+    // старте матча, глохнет на паузе/конце; setMuted глушит мгновенно.
+    // (музыкальные узлы — в замыкании makeSound: переменная musicNodes выше)
+    startMusic(){
+      const a=ctx(); if(!a) return;
+      if(musicNodes){ if(a.state==='suspended') musicNodes.g.gain.setTargetAtTime(muted?0:0.035, a.currentTime, 0.4); return; }
+      const g=a.createGain(); g.gain.value=0; g.connect(a.destination);
+      const f=a.createBiquadFilter(); f.type='lowpass'; f.frequency.value=220; f.Q.value=6; f.connect(g);
+      const mk=(freq,type,vol)=>{ const o=a.createOscillator(),og=a.createGain(); o.type=type; o.frequency.value=freq; og.gain.value=vol; o.connect(og); og.connect(f); o.start(); return o; };
+      const o1=mk(55,'sawtooth',0.5), o2=mk(55.6,'sawtooth',0.5), o3=mk(110,'sine',0.35);
+      const lfo=a.createOscillator(), lg=a.createGain();   // дрейф тембра
+      lfo.frequency.value=0.07; lg.gain.value=90; lfo.connect(lg); lg.connect(f.frequency); lfo.start();
+      musicNodes={g,o1,o2,o3,lfo};
+      g.gain.setTargetAtTime(muted?0:0.035, a.currentTime, 1.5);
+    },
+    stopMusic(fade=0.6){
+      const a=ctx(); if(!a||!musicNodes) return;
+      musicNodes.g.gain.setTargetAtTime(0, a.currentTime, fade/3);
     },
     roar(){   // низкий «рёв дракона»: глиссандирующая пила + саб-тон
       const a=ctx(); if(!a||muted) return;
@@ -215,6 +237,7 @@ function handleKeys(dt){
 /* ---------- конец матча ---------- */
 function onGameOver(){
   Game.running=false;
+  Game.sound && Game.sound.stopMusic(1.2);
   const win=G.winner===0;
   document.getElementById('endTitle').textContent=win?'ПОБЕДА':'ПОРАЖЕНИЕ';
   document.getElementById('endTitle').style.color=win?'#8be08b':'#ff7a6b';
@@ -235,6 +258,7 @@ function togglePause(force){
   Game.paused = want;
   const el=document.getElementById('pauseScreen');
   if(want){
+    Game.sound && Game.sound.stopMusic(0.4);   // на паузе музыка глохнет
     const p=G.players[0], el0=el;
     document.getElementById('pauseStats').innerHTML=
       `В бою: <b>${fmtTime(G.time)}</b> · Карта: <b>${Game.mapSize==='big'?'большая':Game.mapSize==='small'?'маленькая':'средняя'}</b><br>`+
@@ -242,7 +266,7 @@ function togglePause(force){
       `Армия: <b>${armyCount(0)}</b> · Уничтожено врагов: <b>${G.stats[0].killed}</b>`;
     const pv=document.getElementById('pauseVer'); if(pv) pv.textContent='Цитадель · сборка '+gameVersion();
     el0.classList.remove('hidden');
-  } else el.classList.add('hidden');
+  } else { el.classList.add('hidden'); Game.sound && Game.sound.startMusic(); }   // сняли паузу — дрон возвращается
 }
 
 /* ---------- мышь ---------- */
@@ -604,6 +628,7 @@ function boot(){
   startBtn.onclick=()=>{
     if(startBtn.disabled) return;
     Game.sound && Game.sound.resume();
+    Game.sound && Game.sound.startMusic();
     document.getElementById('startScreen').classList.add('hidden');
     Game.paused=false; document.getElementById('pauseScreen').classList.add('hidden');
     newGame(Game.difficulty);
