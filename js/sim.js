@@ -671,8 +671,10 @@ function findGatherTile(pid, terrain, x, y, maxR){
   return best;
 }
 // нормы добычи крестьянином тайла нужного типа
+// period — сек между взмахами. Лес: −30% к темпу рубки (было 3с; rate менять
+// нельзя — он задаёт и размер партии на сдачу, крестьяне чаще летали бы к складу).
 const GATHER_DEF = {
-  [TERRAIN.FOREST]:{res:'w', rate:2,   period:3},
+  [TERRAIN.FOREST]:{res:'w', rate:2,   period:4.3},
   [TERRAIN.ROCK]  :{res:'s', rate:2,   period:4},
   [TERRAIN.IRON]  :{res:'i', rate:1.5, period:5},
 };
