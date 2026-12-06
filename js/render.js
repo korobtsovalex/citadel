@@ -89,6 +89,19 @@ function render(){
   const c00=tileToPx(0,0), c10=tileToPx(MAP,0), c11=tileToPx(MAP,MAP), c01=tileToPx(0,MAP);
   ctx.moveTo(c00.x,c00.y); ctx.lineTo(c10.x,c10.y); ctx.lineTo(c11.x,c11.y); ctx.lineTo(c01.x,c01.y); ctx.closePath(); ctx.stroke();
 
+  // щебень на месте разрушенных зданий (под сущностями; виден по разведке)
+  if(G.rubble){
+    const feR=G.players[0].fogExplored;
+    for(const rb of G.rubble){
+      const t=pxToTile(rb.x,rb.y-TH/2); const ti=clamp(Math.round(t.y),0,MAP-1)*MAP+clamp(Math.round(t.x),0,MAP-1);
+      if(!feR[ti]) continue;
+      ctx.fillStyle=rb.c;
+      ctx.save(); ctx.translate(rb.x,rb.y); ctx.rotate(rb.a);
+      ctx.beginPath(); ctx.moveTo(-rb.r,-rb.r*0.5); ctx.lineTo(rb.r,-rb.r*0.3); ctx.lineTo(rb.r*0.7,rb.r*0.6); ctx.lineTo(-rb.r*0.8,rb.r*0.4); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+  }
+
   // сущности: здания + юниты, сортировка по экранному Y основания
   const items=[];
   const fv=G.players[0].fogVisible, fe=G.players[0].fogExplored;
@@ -182,6 +195,24 @@ function render(){
     ctx.globalAlpha=(1-t)*0.35;
     ctx.fillStyle='#6d6259';
     ctx.beginPath(); ctx.arc(bo.x,bo.y-6-10*t,r*0.8,0,Math.PI*2); ctx.fill();
+    ctx.globalAlpha=1;
+  }
+
+  // разрушения: разлётающиеся осколки и пыль (над сущностями, ~1с)
+  if(G.shards){
+    for(const s of G.shards){
+      ctx.globalAlpha=clamp(1-s.t/1.1,0,1);
+      ctx.fillStyle=s.c;
+      ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha=1;
+  }
+  if(G.puffs){
+    for(const p of G.puffs){
+      ctx.globalAlpha=clamp(1-p.t/1.2,0,1)*0.4;
+      ctx.fillStyle='#b9b1a2';
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill();
+    }
     ctx.globalAlpha=1;
   }
 

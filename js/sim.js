@@ -229,6 +229,9 @@ function makeGame(map){
     up:{0:{blade:0,tools:0,masonry:0},1:{blade:0,tools:0,masonry:0}},   // улучшения Кузницы
     buildingAt:new Int32Array(MAP*MAP),
     buildings:[], buildingsById:{}, units:[], unitsById:{}, projs:[], floaties:[], booms:[],
+    // визуал разрушений: rubble — щебень на месте снесённого здания (лежит до
+    // конца матча, перекрывается новой постройкой), shards/puffs — частицы
+    rubble:[], shards:[], puffs:[],
     keep0:null, keep1:null,
     players:{
       0:{id:0,isBot:false,name:'Вы',res:{w:200,s:100,i:50,f:150},popMax:5,peasantTimer:PEASANT_INTERVAL,trainQ:[],fogExplored:new Uint8Array(MAP*MAP),fogVisible:new Uint8Array(MAP*MAP)},
@@ -612,6 +615,25 @@ function applyHit(attType, owner, def, isRanged, from){
   }
   if(def.hp<=0) destroyEntity(def, owner);
 }
+/* Визуал разрушения здания (ТЗ-9): щебень ложится на место постройки и лежит
+   до конца матча (new building перекроет), осколки разлетаются на ~1с, пыль
+   поднимается и тает. Чистая графика: на симуляцию/проходимость не влияет. */
+function spawnRubble(b){
+  const c=buildingCenter(b);
+  const n=Math.min(14,4+b.fp*b.fp*3);
+  for(let k=0;k<n;k++){
+    G.rubble.push({x:c.x+rnd(-1,1)*TW*0.5*b.fp, y:c.y+rnd(-1,1)*TH*0.5*b.fp,
+                   r:rnd(2.5,6), a:rnd(0,6.283), c:Math.random()<.5?'#6b655c':'#837c70'});
+  }
+  for(let k=0;k<Math.min(10,4+b.fp*2);k++){
+    const ang=rnd(-Math.PI,0), sp=rnd(40,140);
+    G.shards.push({x:c.x, y:c.y-10, vx:Math.cos(ang)*sp, vy:Math.sin(ang)*sp, r:rnd(1.5,3.5), t:0,
+                   c:Math.random()<.35?'#c9bfab':'#57524a'});
+  }
+  for(let k=0;k<4+b.fp;k++){
+    G.puffs.push({x:c.x+rnd(-1,1)*TW*0.3*b.fp, y:c.y-6, vy:rnd(-26,-14), r:rnd(6,12), t:0});
+  }
+}
 function destroyEntity(e, killerPid){
   if(isBuilding(e)){
     const pid=e.owner, def=BUILD[e.type];
@@ -630,6 +652,7 @@ function destroyEntity(e, killerPid){
       banner('Стена разрушена — враг внутри!','#ff8a5a',3.5);
     }
     if(Game&&Game.sound) Game.sound.boom();
+    spawnRubble(e);   // щебень + обломки + пыль на месте здания (см. render.js)
   } else {
     const pid=e.owner, def=UNIT[e.type];
     G.units=G.units.filter(u=>u!==e); delete G.unitsById[e.id];
@@ -1606,6 +1629,10 @@ function simTick(dt){
   G.floaties=G.floaties.filter(f=>f.life>0);
   for(const bo of G.booms) bo.t+=dt;
   G.booms=G.booms.filter(bo=>bo.t<0.45);
+  for(const s of G.shards){ s.t+=dt; s.vy+=340*dt; s.x+=s.vx*dt; s.y+=s.vy*dt; }
+  G.shards=G.shards.filter(s=>s.t<1.1);
+  for(const p of G.puffs){ p.t+=dt; p.y+=p.vy*dt; p.r+=14*dt; }
+  G.puffs=G.puffs.filter(p=>p.t<1.2);
   computeFog(0); computeFog(1);
   updateBot(dt);
 }
