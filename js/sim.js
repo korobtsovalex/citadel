@@ -458,6 +458,16 @@ function ensurePath(u){
   else if(o.kind==='repair'){ const b=G.buildingsById[o.bid]; if(!b){u.order={kind:'idle'};return;} tx=b.tx+b.fp; ty=b.ty+b.fp; }   // цель — тайл перед зданием
   else if(o.kind==='guard'){ tx=o.hx; ty=o.hy; }
   else if(o.kind==='hold'){ tx=o.tx; ty=o.ty; }   // осада: марш к точке сбора
+  else if(o.kind==='kite'){
+    // кайтинг: точка «в 2 тайлах прочь от цели» — переплетается заново при каждом
+    // ensurePath, поэтому лучник пятится именно ОТ преследователя, а не по фиксированной точке
+    const t=u.target||(o.tid!=null?G.unitsById[o.tid]:null);
+    if(!t||t.hp<=0){ u.target=null; u.order={kind:'idle'}; return; }
+    u.target=t; const c=entCenter(t);
+    let dx=u.x-c.x, dy=u.y-c.y; const d=Math.hypot(dx,dy)||1;
+    const et=pxToTile(c.x+dx/d*2*TILEPX, c.y+dy/d*2*TILEPX);
+    tx=Math.round(et.x); ty=Math.round(et.y);
+  }
   else return;
   const s=uTile(u);
   const path=findPath(s.x, s.y, tx, ty, u.owner);
@@ -1268,6 +1278,16 @@ function combatTick(u, dt, famine){
   if(o.kind==='attack'){
     // цель «потеряна»: умерла ИЛИ здание уже снесено (hp у удалённого здания не обнуляется)
     if(!u.target||u.target.hp<=0||(!G.unitsById[u.target.id]&&!G.buildingsById[u.target.id])){ u.order={kind:'idle'}; u.target=null; return; }
+    // КАЙТИНГ ЛУЧНИКА: враг ближнего боя подошёл ближе 1 тайла — отход на 2 тайла
+    // с повторной атакой (сам отход ведёт блок 'kite' ниже). Скорость отхода ×2:
+    // лучник (1.2) медленнее копейщика (1.6) — без рывка оторваться невозможно.
+    if(u.type==='archer' && !isBuilding(u.target) && !u.target.flying &&
+       UNIT[u.target.type].range===0){
+      const tc=entCenter(u.target);
+      if(Math.hypot(u.x-tc.x,u.y-tc.y) < TILEPX){
+        u.order={kind:'kite', tid:u.target.id}; u.path=null; u.needsPath=true; return;
+      }
+    }
     const r=inRangeAttack(u,u.target);
     if(r.ok){
       u.anim='attack'; u.moving=false;
@@ -1280,6 +1300,33 @@ function combatTick(u, dt, famine){
     if(u.needsPath||u.pathTimer<=0||!u.path) ensurePath(u);
     if(!u.path||!u.path.length){ u.pathTimer=0.5; }
     stepAlong(u,dt,speed); return;
+  }
+  // Кайтинг: пятимся ОТ преследователя прямым вектором (без A* к фиксированной
+  // точке — она осциллировала и залипала). Оторвались на 2 тайла — снова атака;
+  // уперлись в препятствие/угол (свободен только боковой сдвиг) — принимаем бой.
+  if(o.kind==='kite'){
+    const t=u.target||(o.tid!=null?G.unitsById[o.tid]:null);
+    if(!t||t.hp<=0){ u.target=null; u.order={kind:'idle'}; return; }
+    u.target=t;
+    const c=entCenter(t);
+    const dx=u.x-c.x, dy=u.y-c.y; const d=Math.hypot(dx,dy)||1;
+    if(d>=2*TILEPX){ u.order={kind:'attack', tid:t.id}; u.path=null; u.needsPath=true; o=u.order; }
+    else{
+      const flee=speed*2;                 // рывок отхода: лучник медленнее копейщика
+      const stepLen=flee*TILEPX*dt;
+      const nx=u.x+dx/d*stepLen, ny=u.y+dy/d*stepLen;
+      let moved=false;
+      const tt=pxToTile(nx,ny);
+      if(tilePassable(Math.round(tt.x),Math.round(tt.y),u.owner)){ u.x=nx; u.y=ny; moved=true; }
+      else{
+        const t1=pxToTile(nx,u.y), t2=pxToTile(u.x,ny);   // скользим вдоль свободной оси
+        if(tilePassable(Math.round(t1.x),Math.round(t1.y),u.owner)){ u.x=nx; moved=true; }
+        else if(tilePassable(Math.round(t2.x),Math.round(t2.y),u.owner)){ u.y=ny; moved=true; }
+      }
+      if(moved){ u.anim='walk'; u.moving=true; if(Math.abs(dx)>2) u.facing=dx<0?-1:1; return; }
+      // отступить некуда — стоим и принимаем бой (лучник ближнего боя не гибнет пассивно)
+      u.order={kind:'attack', tid:t.id}; u.path=null; u.needsPath=true; o=u.order;
+    }
   }
   if(o.kind==='move'||o.kind==='amove'){ if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u); if(stepAlong(u,dt,speed)) u.order={kind:'idle'}; return; }
   if(o.kind==='gather'){ if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u); if(stepAlong(u,dt,speed)){u.order={kind:'idle'};} return; }
@@ -1314,15 +1361,18 @@ function combatTick(u, dt, famine){
     } return;
   }
   if(o.kind==='stand'){
-    const t=findNearestEnemyUnit(u, def.range>0?def.range:1.2);
+    // стоя в обороне, юнит сам вступает в бой с врагом, вошедшим в 4 тайла
+    // (дальше — по своей дальности: лучник стреляет со своей дистанции атаки)
+    const t=findNearestEnemyUnit(u, Math.max(4, def.range>0?def.range:1.2));
     if(t){ const r=inRangeAttack(u,t);
       if(r.ok){ u.anim='attack'; u.moving=false; if(u.atkCd<=0){u.atkCd=def.as; if(def.range>0)fireProjectile(u,t); else applyHit(u.type,u.owner,t,false,u);} return; }
     }
     u.anim='idle'; u.moving=false; return;
   }
-  // idle: автооборона (не для осадных)
+  // idle: автооборона (не для осадных) — враг в 4 тайлах вступает в бой сам,
+  // дальний бой стреляет со своей дистанции (если она больше)
   if(!def.siegeOnly){
-    const t=findNearestEnemyUnit(u, def.range>0?def.range:1.2);
+    const t=findNearestEnemyUnit(u, Math.max(4, def.range>0?def.range:1.2));
     if(t){ u.order={kind:'attack', tid:t.id}; u.target=t; u.path=null; u.needsPath=true; return; }
   }
   u.anim='idle'; u.moving=false;

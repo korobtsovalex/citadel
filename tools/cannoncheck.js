@@ -98,11 +98,15 @@ const cat=addUnit(1,'catapult',25.5,20,null);
 for(let i=0;i<30*8 && cat.hp>0;i++) simTick(1/30);
 r.push((cat.hp<UNIT.catapult.hp?'PASS':'FAIL:cat='+cat.hp)+'  10 prioritizes siege unit (catapult hit)');
 
-/* 11. splash НЕ задевает союзников башни: свой юнит ВНУТРИ круга взрыва цел */
+/* 11. splash НЕ задевает союзников башни: свой юнит ВНУТРИ круга взрыва цел.
+   Оба юнита — осадные (siegeOnly не автоагрят): иначе с правилом «стойкие
+   вступают в бой в 4 тайлах» они сошлись бы врукопашную и потеряли HP не от
+   сплэша. Ядро приоритетом бьёт таран (центр взрыва), splash поражает только
+   врагов — союзник владельца башни (owner 0) обязан выжить в круге splash. */
 clean(); flat(20,20);
 const c9=addBuilding(0,'cannon',20,20,null); c9.built=true;
-addUnit(1,'swordsman',24,20,null);                     // цель ядра = центр взрыва
-const ally=addUnit(0,'spearman',24,21.25,null);        // ~1.4 тайла от центра: в круге, вне автобоя
+addUnit(1,'ram',24,20,null);                            // цель ядра = центр взрыва
+const ally=addUnit(0,'catapult',24,21.25,null);         // свой, в круге splash; siegeOnly — не затевает бой
 const allyHp=ally.hp;
 for(let i=0;i<30*8;i++){ simTick(1/30); if(G.booms.length) break; }
 r.push((ally.hp===allyHp?'PASS':'FAIL:ally='+ally.hp)+'  11 splash spares own units');
