@@ -128,6 +128,11 @@ function render(){
     const bi=Math.round(pxToTile(G.bandits.x,G.bandits.y).y)*MAP+Math.round(pxToTile(G.bandits.x,G.bandits.y).x);
     if(fe[clamp(bi,0,MAP*MAP-1)]||fv[clamp(bi,0,MAP*MAP-1)]) drawBanditCamp(ctx,G.bandits);
   }
+  // осадный лагерь бота (фаза «ОСАДА») — виден по разведке
+  if(G.siege && G.siege.phase!=='none' && G.siege.rally){
+    const rt=G.siege.rally, ti=clamp(rt[1],0,MAP-1)*MAP+clamp(rt[0],0,MAP-1);
+    if(fe[ti]||fv[ti]) drawSiegeCamp(ctx,rt,G.siege.phase==='assault');
+  }
 
   // снаряды
   for(const p of G.projs){
@@ -218,6 +223,7 @@ function render(){
     ctx.strokeRect(d.x0,d.y0,d.x1-d.x0,d.y1-d.y0);
   }
   drawDragonWarnings(ctx);   // стрелки к краю экрана: к вашему замку летит дракон
+  drawBanner(ctx);           // плашка фазы: ОСАДА / ШТУРМ / прорыв / отбой
   drawMinimap();
 }
 
@@ -484,6 +490,62 @@ function drawBanditCamp(ctx,b){
   ctx.fillStyle='#ffd77a';
   ctx.beginPath(); ctx.ellipse(b.x,b.y-5,2.5*fl,4.5*fl,0,0,Math.PI*2); ctx.fill();
 }
+/* Осадный лагерь бота (фаза ОСАДЫ): красный шатёр, костёр, знамя; при штурме
+   знамя «трепещет» быстрее. Рисуются на земле: декор вокруг точки сбора. */
+function drawSiegeCamp(ctx,rt,assault){
+  const p=tileToPx(rt[0],rt[1]); const x=p.x, y=p.y+TH/2;
+  ctx.fillStyle='rgba(0,0,0,.22)';
+  ctx.beginPath(); ctx.ellipse(x,y,44,18,0,0,Math.PI*2); ctx.fill();
+  // частокол из кольев по периметру стоянки
+  ctx.strokeStyle='#5a4324'; ctx.lineWidth=3;
+  for(let a=0;a<10;a++){
+    const ang=a/10*Math.PI*2;
+    const kx=x+Math.cos(ang)*40, ky=y+Math.sin(ang)*17;
+    ctx.beginPath(); ctx.moveTo(kx,ky); ctx.lineTo(kx,ky-9); ctx.stroke();
+  }
+  // шатёр с красным стягом — «это лагерь противника»
+  ctx.fillStyle='#7d3b2e';
+  ctx.beginPath(); ctx.moveTo(x-20,y); ctx.lineTo(x,y-26); ctx.lineTo(x+20,y); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#4a2118';
+  ctx.beginPath(); ctx.moveTo(x-5,y); ctx.lineTo(x,y-14); ctx.lineTo(x+5,y); ctx.closePath(); ctx.fill();
+  // древко со знаменем (при штурме — трепещет вдвое живее)
+  ctx.strokeStyle='#3a2716'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(x,y-26); ctx.lineTo(x,y-46); ctx.stroke();
+  const wav=Math.sin(G.time*(assault?10:3))*3;
+  ctx.fillStyle='#ff5949';
+  ctx.beginPath(); ctx.moveTo(x,y-46); ctx.lineTo(x+20,y-41+wav); ctx.lineTo(x,y-35); ctx.closePath(); ctx.fill();
+  // костёр
+  const fl=1+Math.sin(G.time*9)*0.25;
+  ctx.fillStyle='#ff9a3c';
+  ctx.beginPath(); ctx.ellipse(x+16,y-3,4*fl,6.5*fl,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#ffd77a';
+  ctx.beginPath(); ctx.ellipse(x+16,y-2.5,2*fl,3.5*fl,0,0,Math.PI*2); ctx.fill();
+}
+/* ---------- плашка фазы партии (ОСАДА / прорыв / снятие осады) ---------- */
+function drawBanner(ctx){
+  const b=G.banner; if(!b) return;
+  const age=G.time-b.t0;
+  if(age>=b.dur){ G.banner=null; return; }
+  const cv=RENDER.canvas;
+  const tIn=0.35, out=0.6;
+  let a=1;
+  if(age<tIn) a=age/tIn;
+  else if(b.dur-age<out) a=(b.dur-age)/out;
+  const slide=(1-Math.min(1,age/tIn))*-24;
+  ctx.save();
+  ctx.globalAlpha=clamp(a,0,1);
+  ctx.font='bold 30px Segoe UI'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  const w=ctx.measureText(b.text).width+90;
+  const cx=cv.width/2, cy=cv.height*0.17+slide;
+  const g=ctx.createLinearGradient(cx-w/2,cy,cx+w/2,cy);
+  g.addColorStop(0,'rgba(10,12,16,0)'); g.addColorStop(0.18,'rgba(10,12,16,.82)');
+  g.addColorStop(0.82,'rgba(10,12,16,.82)'); g.addColorStop(1,'rgba(10,12,16,0)');
+  ctx.fillStyle=g; ctx.fillRect(cx-w/2,cy-26,w,52);
+  ctx.fillStyle=b.color; ctx.font='bold 30px Segoe UI';
+  ctx.strokeStyle='rgba(0,0,0,.85)'; ctx.lineWidth=4;
+  ctx.strokeText(b.text,cx,cy); ctx.fillText(b.text,cx,cy);
+  ctx.restore();
+}
 /* ---------- миникарта ---------- */
 const MINI_COLORS=['#4e7a35','#7a6a2c','#2f5c22','#8b8b8b','#5d7f9e'];
 function drawMinimap(){
@@ -521,6 +583,14 @@ function drawMinimap(){
   if(G.bandits&&!G.bandits.cleared){
     const bt=pxToTile(G.bandits.x,G.bandits.y), bi=Math.round(bt.y)*MAP+Math.round(bt.x);
     if(bi>=0&&bi<MAP*MAP&&(p.fogExplored[bi]||p.fogVisible[bi])){ mc.fillStyle='#a05ce0'; mc.fillRect(Math.round(bt.x*S)-2,Math.round(bt.y*S)-2,5,5); }
+  }
+  // осадный лагерь противника — виден по разведке; при штурме пульсирует
+  if(G.siege && G.siege.phase!=='none' && G.siege.rally){
+    const rt=G.siege.rally;
+    if(p.fogExplored[clamp(rt[1],0,MAP-1)*MAP+clamp(rt[0],0,MAP-1)]||p.fogVisible[clamp(rt[1],0,MAP-1)*MAP+clamp(rt[0],0,MAP-1)]){
+      const pulse=G.siege.phase==='assault'?(2.5+Math.sin(G.time*8)):3;
+      mc.fillStyle='#ff3b2e'; mc.fillRect(rt[0]*S-pulse,rt[1]*S-pulse,pulse*2,pulse*2);
+    }
   }
   // предупреждение о драконе, летящем к МОЕМУ замку: метка сквозь туман, пульсирует
   for(const w of (G.dragonWarn||[])){

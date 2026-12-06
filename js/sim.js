@@ -30,12 +30,13 @@ const BUILD = {
 };
 
 const UNIT = {
-  peasant:  {name:'Крестьянин', cost:{}, time:0, hp:40, dmg:3, as:.9, range:0, speed:1.9, armor:0, worker:true, sight:6, sprite:'settleman', scale:.05, sel:16},
-  spearman: {name:'Копейщик', cost:{f:20,w:15}, time:6, hp:80, dmg:12, as:1.2, range:0, speed:1.6, armor:2, sight:7, sprite:'spiker', scale:.052, sel:16, bonus:{swordsman:1.5}},
-  archer:   {name:'Лучник', cost:{f:25,w:25}, time:8, hp:60, dmg:10, as:1.5, range:5, speed:1.2, armor:1, sight:8, sprite:'asher', scale:.058, sel:16, bonus:{spearman:1.5}},
-  swordsman:{name:'Мечник', cost:{f:40,i:30}, time:12, hp:180, dmg:25, as:1.4, range:0, speed:.75, armor:6, sight:7, sprite:'swordman', scale:.056, sel:18, rangedResist:.5},
-  ram:      {name:'Таран', cost:{f:50,w:80,i:20}, time:18, hp:350, dmg:80, as:2.5, range:0, speed:.5, armor:3, sight:5, sprite:'taran', scale:.055, sel:26, siegeOnly:true, bonus:{__building:2}},
-  catapult: {name:'Катапульта', cost:{f:60,w:100,i:40}, time:25, hp:200, dmg:65, as:4.0, range:6.4, speed:.5, armor:1, sight:9, sprite:'katalulta', flip:false, scale:.055, sel:26, aoe:1.3, bonus:{__building:1.5}},   // бьёт и по войскам (навес, сплэш) — не только осадная
+  // mass — «масса» для расталкивания: тяжёлые не уступают лёгким, таран не сдвинуть
+  peasant:  {name:'Крестьянин', cost:{}, time:0, hp:40, dmg:3, as:.9, range:0, speed:1.9, armor:0, worker:true, sight:6, sprite:'settleman', scale:.05, sel:16, mass:.8},
+  spearman: {name:'Копейщик', cost:{f:20,w:15}, time:6, hp:80, dmg:12, as:1.2, range:0, speed:1.6, armor:2, sight:7, sprite:'spiker', scale:.052, sel:16, bonus:{swordsman:1.5}, mass:1},
+  archer:   {name:'Лучник', cost:{f:25,w:25}, time:8, hp:60, dmg:10, as:1.5, range:5, speed:1.2, armor:1, sight:8, sprite:'asher', scale:.058, sel:16, bonus:{spearman:1.5}, mass:.9},
+  swordsman:{name:'Мечник', cost:{f:40,i:30}, time:12, hp:180, dmg:25, as:1.4, range:0, speed:.75, armor:6, sight:7, sprite:'swordman', scale:.056, sel:18, rangedResist:.5, mass:1.5},
+  ram:      {name:'Таран', cost:{f:50,w:80,i:20}, time:18, hp:350, dmg:80, as:2.5, range:0, speed:.5, armor:3, sight:5, sprite:'taran', scale:.055, sel:26, siegeOnly:true, bonus:{__building:2}, mass:3},
+  catapult: {name:'Катапульта', cost:{f:60,w:100,i:40}, time:25, hp:200, dmg:65, as:4.0, range:6.4, speed:.5, armor:1, sight:9, sprite:'katalulta', flip:false, scale:.055, sel:26, aoe:1.3, bonus:{__building:1.5}, mass:3},   // бьёт и по войскам (навес, сплэш) — не только осадная
   dragon:   {name:'Дракон', cost:{}, time:0, hp:1350, dmg:45, splash:20, as:2.5, range:3, speed:1.2, armor:2, sight:12, sprite:'dragon', scale:.14, sel:20, flying:true},   // нейтральный босс «Налёт дракона»
 };
 // в воздухе может атаковать только дальний бой/осадные (лучник range>0, катапульта range>0, башни отдельно)
@@ -213,6 +214,12 @@ function makeGame(map){
   return {
     map, deposit:dep, _groundDirty:false,
     time:0, over:false, winner:null, nextId:1,
+    banner:null,   // крупная экранная плашка фазы партии (рисует render.js): {text,color,until,dur}
+    // Фаза ОСАДЫ бота (машинное состояние — см. bot.js/botSiege):
+    //   phase 'none' → армия заново нарастает; при готовности бот выставляет
+    //   лагерь-сбор ('rally'), предупреждает игрока, затем идёт на штурм ('assault').
+    //   После отражения (армия редет) — снова 'none': получается волна за волной.
+    siege:{phase:'none', rally:null, timer:0, warned:false, wave:0},
     ruins:[],   // «Древние каменоломни» — захватываемые точки (см. placeRuins/ruinsTick)
     bandits:null,  // Лагерь Разбойников в центре (placeBanditCamp/banditCampTick)
     dragonTimer:rnd(480,720), dragonWarn:[],   // событие «Налёт дракона»: таймер + предупреждения за 5с
@@ -447,6 +454,7 @@ function ensurePath(u){
     else { tx=b.tx; ty=b.ty; } }
   else if(o.kind==='repair'){ const b=G.buildingsById[o.bid]; if(!b){u.order={kind:'idle'};return;} tx=b.tx+b.fp; ty=b.ty+b.fp; }   // цель — тайл перед зданием
   else if(o.kind==='guard'){ tx=o.hx; ty=o.hy; }
+  else if(o.kind==='hold'){ tx=o.tx; ty=o.ty; }   // осада: марш к точке сбора
   else return;
   const s=uTile(u);
   const path=findPath(s.x, s.y, tx, ty, u.owner);
@@ -503,6 +511,8 @@ function stepAlong(u, dt, speedTiles){
 
 /* ---------- урон ---------- */
 function floaty(x,y,text,color){ G.floaties.push({x,y,text,color,life:1.1}); }
+// крупная экранный плашкой по центру (фаза партии); рисует render.js поверх тумана
+function banner(text,color,dur){ G.banner={text, color:color||'#ffd77a', dur:dur||4, t0:G.time}; }
 function computeDamage(attType, def){
   const a=UNIT[attType];
   let dmg=a.dmg, mult=1;
@@ -544,7 +554,7 @@ function applyHit(attType, owner, def, isRanged, from){
   // есть враг ближе обидчика — бьёт ближайшего (стоит/ждёт/patrol-стойка)
   if(from && !isBuilding(def) && !isBuilding(from) && def.type!=='peasant' &&
      from.owner!==def.owner && from.hp>0 && (canHitAir(def)||!from.flying) &&
-     (def.order.kind==='idle'||def.order.kind==='stand'||def.order.kind==='move'||def.order.kind==='guard')){
+     (def.order.kind==='idle'||def.order.kind==='stand'||def.order.kind==='move'||def.order.kind==='guard'||def.order.kind==='hold')){
     let tgt=from, dT=Math.hypot(from.x-def.x,from.y-def.y);
     for(const e of G.units){
       if(e===from||e.hp<=0||e.garrisonB||e.owner===def.owner||e===def) continue;
@@ -577,6 +587,12 @@ function destroyEntity(e, killerPid){
     for(const u of G.units) if(u.jobB===e.id){ u.jobB=null; assignWorker(u); }
     if(killerPid!=null&&killerPid<2) G.stats[killerPid].killed++;
     if(e.type==='keep'){ G.over=true; G.winner=killerPid!=null?(killerPid<2?killerPid:(pid===0?1:0)):(pid===0?1:0); }
+    // прорыв обороны: рухнули Ворота или Стена — игрок обязан узнать об этом сразу
+    if(e.type==='gate' && pid===0 && killerPid!==0) banner('ВОРОТА ПРОБИТЫ!','#ff5949',4);
+    else if(e.type==='wall' && pid===0 && killerPid!==0 && G.time>=(G._wallBanner||0)){
+      G._wallBanner=G.time+30;   // не спамить: при разборе стены баннер раз в 30с
+      banner('Стена разрушена — враг внутри!','#ff8a5a',3.5);
+    }
     if(Game&&Game.sound) Game.sound.boom();
   } else {
     const pid=e.owner, def=UNIT[e.type];
@@ -1235,6 +1251,15 @@ function combatTick(u, dt, famine){
   }
   if(o.kind==='move'||o.kind==='amove'){ if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u); if(stepAlong(u,dt,speed)) u.order={kind:'idle'}; return; }
   if(o.kind==='gather'){ if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u); if(stepAlong(u,dt,speed)){u.order={kind:'idle'};} return; }
+  // ОСАДНЫЙ ЛАГЕРЬ: марш к точке сбора; на месте — стоянка, в наступление сами
+  // не идём (в отличие от 'stand'), но на удар отвечаем (см. applyHit)
+  if(o.kind==='hold'){
+    const c=tileToPx(o.tx,o.ty);
+    // допуск 1.6 тайла: сам тайл сбора может быть занят зданием — путь ведёт к соседу
+    if(Math.hypot(u.x-c.x,u.y-c.y)<TILEPX*1.6){ u.anim='idle'; u.moving=false; return; }
+    if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u);
+    stepAlong(u,dt,speed); return;
+  }
   if(o.kind==='patrol'){
     // перехват ближайшего врага рядом с маршрутом, затем возврат к патрулю
     if(!u.target || u.target.hp<=0){
@@ -1448,17 +1473,23 @@ function unitTick(u, dt){
   if(u.type==='peasant') peasantTick(u,dt,famine); else combatTick(u,dt,famine);
   u.frame=frameOf(u);
   if(u.garrisonB) return;   // лучники в башне не участвуют в расталкивании (они «внутри»)
-  // расталкивание: сильнее прежнего + перпендикулярный «разъезд», чтобы встречные
-  // потоки расходились за пару тиков и не складывались в затор-клин
+  /* Расталкивание с УЧЁТОМ МАССЫ: сдвиг юнита обратно пропорционален его
+     собственной массе — таран/катапульта (mass 3) не сдвинут peasant (0.8),
+     мечник расталкивает копейщиков, плотная толпа при штурме перестаёт
+     складываться в кашу. Перпендикулярный «разъезд» для своих — встречные
+     потоки расходятся за пару тиков, а не таранят друг друга. */
   const sep=UNIT[u.type].sel+6;
+  const myMass=UNIT[u.type].mass||1;
   let vx=0,vy=0;
   for(const e of G.units){
-    if(e===u||e.hp<=0) continue;
+    if(e===u||e.hp<=0||e.garrisonB||e.flying) continue;
     const dx=u.x-e.x, dy=(u.y-e.y)*2;      // экранный Y — это «глубина»: жёстче расталкиваем по X
     const d2=dx*dx+dy*dy;
     if(d2<0.001||d2>=sep*sep) continue;
     const d=Math.sqrt(d2), w=1-d/sep, inv=1/d;
-    vx+=dx*inv*w; vy+=dy*inv*w*0.35;
+    // доля сдвига u: чем тяжелее сосед e, тем сильнее уходит u (у тяжёлого доля мала)
+    const share=(UNIT[e.type].mass||1)/(myMass+(UNIT[e.type].mass||1));
+    vx+=dx*inv*w*share; vy+=dy*inv*w*share*0.35;
     if(e.owner===u.owner){                 // своим добавляем боковой сдвиг — встречные расходятся, а не таранят
       const lane=(u.id&1)?1:-1;
       vx+=-dy*inv*w*0.4*lane; vy+=dx*inv*w*0.14*lane;

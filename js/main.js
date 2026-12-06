@@ -23,6 +23,25 @@ function makeSound(){
     click(){ blip(520,0.07,'square',0.04); },
     place(){ blip(300,0.12,'triangle',0.06); },
     boom(){ blip(90,0.35,'sawtooth',0.08); blip(60,0.4,'square',0.05); },
+    horn(){   // боевой рог (осада): низкий подъём → сустейн → спад
+      const a=ctx(); if(!a) return; const t=a.currentTime;
+      const o=a.createOscillator(), g=a.createGain();
+      o.type='sawtooth';
+      o.frequency.setValueAtTime(140,t);
+      o.frequency.exponentialRampToValueAtTime(235,t+0.25);
+      o.frequency.setValueAtTime(235,t+0.65);
+      o.frequency.exponentialRampToValueAtTime(105,t+1.0);
+      g.gain.setValueAtTime(0.0001,t);
+      g.gain.exponentialRampToValueAtTime(0.12,t+0.12);
+      g.gain.setValueAtTime(0.12,t+0.62);
+      g.gain.exponentialRampToValueAtTime(0.0001,t+1.05);
+      o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+1.1);
+      const o2=a.createOscillator(), g2=a.createGain();   // квинта ниже — «тело» рога
+      o2.type='triangle'; o2.frequency.value=78;
+      g2.gain.setValueAtTime(0.0001,t); g2.gain.exponentialRampToValueAtTime(0.07,t+0.15);
+      g2.gain.setValueAtTime(0.07,t+0.6); g2.gain.exponentialRampToValueAtTime(0.0001,t+0.95);
+      o2.connect(g2); g2.connect(a.destination); o2.start(t); o2.stop(t+1);
+    },
     roar(){   // низкий «рёв дракона»: глиссандирующая пила + саб-тон
       const a=ctx(); if(!a) return;
       const t=a.currentTime;

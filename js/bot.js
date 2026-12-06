@@ -85,6 +85,74 @@ function botFreeAround(tx,ty){
 function botNearestOf(u,list){ let best=null,bd=1e18;
   for(const b of list){ const c=buildingCenter(b); const d=Math.hypot(u.x-c.x,u.y-c.y); if(d<bd){bd=d;best=b;} } return best; }
 
+/* ============ ОСАДА: волны штурма ============
+   Простого «все в атаку» не хватает ощущения осады. Теперь бот водит ВОЛНЫ:
+   1) армия выросла (и лагерь построен, и время >= 4:00) — марш к точке сбора
+      в 8 тайлах от Цитадели игрока (за радиусом башен и канонирок) и стоянка
+      лагерем ('hold'): юниты не лезут по одному, только самооборона;
+   2) за 5с до штурма — предупреждение, затем общий штурм с ролями
+      (ботAssignAttack: тараны — в ПЕРВУЮ ОЧЕРЕДЬ по воротам, потом стены;
+      катапульты — по обороне с дистанции; пехота — охват кольцом);
+   3) армия редет ниже порога — отбой: «осада снята», бот снова наращивает
+      силы и через некоторое время приходит следующая волна.
+   Прорыв: разрушенные Ворота/Стены игрок видит по баннеру (см. destroyEntity). */
+const SIEGE_FIRST=240;      // сек — осады раньше 4:00 не бывает
+const SIEGE_EXTRA=4;        // армия >= atkNeed+EXTRA — готова к штурму
+const SIEGE_RALLY_S=20;     // стоянка лагерем до сигнала штурма
+function botRallyPoint(){
+  const pk=b0(0), bk=b0(1); if(!pk) return null;
+  const px=pk.tx+(pk.fp-1)/2, py=pk.ty+(pk.fp-1)/2;
+  const bx=bk?bk.tx+(bk.fp-1)/2:MAP, by=bk?bk.ty+(bk.fp-1)/2:MAP;
+  let dx=bx-px, dy=by-py; const d=Math.hypot(dx,dy)||1; dx/=d; dy/=d;
+  const rr=(pk.fp-1)/2+8;   // за дальностью башни (6.5) и канонирки (7)
+  return botFreeAround(Math.round(px+dx*rr), Math.round(py+dy*rr));
+}
+function issueHold(u,pt){ if(!pt) return; u.order={kind:'hold', tx:pt[0], ty:pt[1]}; u.target=null; u.path=null; u.needsPath=true; }
+function botSiegeTick(dt){
+  const s=G.siege; if(!s) return;
+  const ek=b0(0); if(!ek) return;
+  const army=botArmy().length, need=G.bot.atkNeed||6;
+  if(s.phase==='none'){
+    if(G.bot.state!=='defense' && G.time>=SIEGE_FIRST && botHasBuilt('siege') && army>=need+SIEGE_EXTRA){
+      s.phase='rally'; s.timer=SIEGE_RALLY_S; s.warned=false; s.wave++;
+      s.rally=botRallyPoint();
+      for(const u of botArmy()) issueHold(u,s.rally);
+      banner('ОСАДА: противник выставляет лагерь у ваших стен','#ffb27a',5);
+      if(Game&&Game.sound) Game.sound.horn();
+    }
+    return;
+  }
+  if(s.phase==='rally'){
+    // пополнение, подошедшее к базе, марширует к лагерю (уже стоящие у лагеря
+    // не дёргаем: иначе каждый тик переплетались бы пути у всей толпы)
+    const rp=tileToPx(s.rally[0],s.rally[1]);
+    for(const u of botArmy()){
+      const k=u.order.kind;
+      if((k==='idle'||k==='gather') && Math.hypot(u.x-rp.x,u.y-rp.y)>TILEPX*3) issueHold(u,s.rally);
+    }
+    if(!s.warned && s.timer<=5){ s.warned=true;
+      banner('Из осадного лагеря слышен боевой рог...','#ff8a5a',4.5);
+      if(Game&&Game.sound) Game.sound.horn();
+    }
+    s.timer-=dt;
+    if(s.timer<=0){
+      s.phase='assault'; s.timer=0;
+      banner('ШТУРМ! Осада — волна '+s.wave,'#ff5949',5);
+      if(Game&&Game.sound) Game.sound.roar();
+      botAssignAttack(botArmy());
+    }
+    return;
+  }
+  if(s.phase==='assault'){
+    s.timer+=dt;
+    // армия тает — отбой, через время придёт следующая волна
+    if(s.timer>45 && army<need-2){
+      s.phase='none'; s.rally=null;
+      banner('Осада снята — противник отходит!','#8be08b',4);
+    }
+  }
+}
+
 /* Раздать приказ атаки списку юнитов (обычно — простаивающим). */
 function botAssignAttack(units){
   const ek=b0(0); if(!ek||!units.length) return;
@@ -111,9 +179,13 @@ function botAssignAttack(units){
     }
   }
   // --- раздача остальным ---
+  // ВОРОТА — приоритет таранов: пророчим брешь в обороне (иначе таран упрётся в стену)
+  const gates=eb.filter(b=>b.type==='gate'&&b.hp>0);
   list.forEach((u,i)=>{
-    if(u.type==='ram'){                       // таран: ближайшее здание (стена на пути)
-      const t=findNearestEnemyBuilding(u,999)||ek;
+    if(u.type==='ram'){
+      // 1) Ворота; 2) иначе ближайшее здание (стена на пути); 3) донжон
+      let t=gates.length?botNearestOf(u,gates):null;
+      if(!t) t=findNearestEnemyBuilding(u,999)||ek;
       issueAttackUnits([u],t); return;
     }
     if(u.type==='catapult'){                  // катапультa: ближайшая оборона, иначе донжон
@@ -153,9 +225,13 @@ function botCheckState(){
   if(st!==G.bot.state){
     G.bot.state=st;
     if(st==='attack'){
-      // разумный штурм: каждому юниту своя роль и своя точка атаки
-      botAssignAttack(botArmy());
+      // разумный штурм: каждому юниту своя роль и своя точка атаки.
+      // Когда ОСАДА возможна (лагерь + время), армию НЕ бросаем сразу —
+      // волну ведёт botSiegeTick: сбор лагерем, предупреждение, общий штурм.
+      if(!(botHasBuilt('siege') && G.time>=SIEGE_FIRST)) botAssignAttack(botArmy());
     } else if(st==='defense'){
+      // дом под ударом — осадный лагерь сворачиваем (штурм уже в деле — тот продолжается)
+      if(G.siege && G.siege.phase==='rally'){ G.siege.phase='none'; G.siege.rally=null; }
       // все юниты атакуют ближайшего врага на своей половине
       for(const u of botArmy()){
         const t=findNearestEnemyUnit(u, 20);
@@ -256,10 +332,21 @@ function botThink(){
 function botControl(){
   const army=botArmy();
   if(!army.length) return;
+  const s=G.siege;
   if(G.bot.state==='attack'){
-    // пополнение и простаивающие (цель умерла) — получают новую роль/точку атаки
     const idle=army.filter(u=>u.order.kind==='idle');
-    if(idle.length) botAssignAttack(idle);
+    if(s && (s.phase==='rally'||s.phase==='assault')){
+      // марш к лагерю ведёт botSiegeTick; в прорыве простаивающие (цель умерла)
+      // получают новую роль/точку атаки
+      if(s.phase==='assault' && idle.length) botAssignAttack(idle);
+    } else if(idle.length){
+      // классика без осадной машины (ранняя партия, нет Лагеря) — как раньше;
+      // если осада возможна — ждём роста армии для волны, по одному не лезем
+      if(botHasBuilt('siege') && G.time>=SIEGE_FIRST){
+        const bk=b0(1);
+        if(bk){ const p=botFreeAround(bk.tx-2,bk.ty-2); for(const u of idle) issueHold(u,p); }
+      } else botAssignAttack(idle);
+    }
   } else if(G.bot.state==='defense'){
     // добить/перехватить ближайшего врага
     for(const u of army){
@@ -275,6 +362,7 @@ function botControl(){
 function updateBot(dt){
   if(!G || G.over) return;
   G.bot.timer-=dt;
+  botSiegeTick(dt);
   botControl();
   if(G.bot.timer<=0){ G.bot.timer=G.bot.think||3; botThink(); }
 }
