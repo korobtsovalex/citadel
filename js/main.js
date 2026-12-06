@@ -41,7 +41,7 @@ function makeSound(){
   return {
     resume(){ const a=ctx(); if(a&&a.state==='suspended')a.resume(); },
     setMuted(m){ muted=!!m; if(musicNodes){ const a=ctx(); if(a) musicNodes.g.gain.setTargetAtTime(m?0:0.035, a.currentTime, 0.25); } },
-    click(){ blip(520,0.07,'square',0.04); },
+    click(){ /* тихо: «пикающий» отклик клика убран по просьбе */ },
     place(){ blip(300,0.12,'triangle',0.06); },
     // --- боевые эффекты: вызываются из sim.js через sndFx (с глобальным троттлингом) ---
     hit(){ noise(0.09,0.09,800); },                                  // удар в ближнем бою / попадание стрелы
@@ -53,8 +53,8 @@ function makeSound(){
       o.type='sawtooth'; o.frequency.setValueAtTime(240,t); o.frequency.exponentialRampToValueAtTime(70,t+0.16);
       g.gain.setValueAtTime(0.05,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.18);
       o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+0.2); },
-    select(){ blip(880,0.045,'square',0.025); },                     // отклик на выделение
-    deny(){ blip(180,0.08,'square',0.03); blip(140,0.1,'square',0.03); },  // «нечего вызвать»
+    select(){ /* тихо: «пикающий» отклик выделения убран по просьбе */ },
+    deny(){ /* тихо: пик «нечего вызвать» убран */ },
     ackMove(){ blip(620,0.06,'triangle',0.035); },                   // «иду»
     ackAttack(){ blip(300,0.07,'square',0.05); blip(210,0.09,'square',0.04); },  // «в бой»
     boom(){ blip(90,0.35,'sawtooth',0.08); blip(60,0.4,'square',0.05); },
