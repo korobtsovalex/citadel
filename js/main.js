@@ -234,6 +234,7 @@ function togglePause(force){
       `В бою: <b>${fmtTime(G.time)}</b> · Карта: <b>${Game.mapSize==='big'?'большая':Game.mapSize==='small'?'маленькая':'средняя'}</b><br>`+
       `🪵 <b>${Math.floor(p.res.w)}</b> · 🪨 <b>${Math.floor(p.res.s)}</b> · ⛏ <b>${Math.floor(p.res.i)}</b> · 🍞 <b>${Math.floor(p.res.f)}</b><br>`+
       `Армия: <b>${armyCount(0)}</b> · Уничтожено врагов: <b>${G.stats[0].killed}</b>`;
+    const pv=document.getElementById('pauseVer'); if(pv) pv.textContent='Цитадель · сборка '+gameVersion();
     el0.classList.remove('hidden');
   } else el.classList.add('hidden');
 }
@@ -484,6 +485,18 @@ function doPatrol(mx,my){
   refreshUI();
 }
 
+/* Версия сборки — берём из кэш-параметра ?v= таблицы стилей: он поднимается при
+   каждом изменении, поэтому отображаемая версия всегда совпадает с выложенной.
+   Отдельный ручной счётчик не плодит расхождений. */
+function gameVersion(){
+  try{
+    const link=document.querySelector('link[rel="stylesheet"]');
+    const m=link && link.href.match(/[?&]v=(\d+)/);
+    if(m) return 'v'+m[1];
+  }catch(e){}
+  return 'dev';
+}
+
 /* ---------- привязка #selInfo к высоте нижней панели ----------
    Панель растёт: вкладки «Экономика/Оборона» — 2 ряда кнопок, контекстная
    колонка (Кузница/найм у Цитадели) — до 128px. Фиксированный отступ
@@ -503,6 +516,8 @@ function boot(){
   initRender();
   initInput();
   trackBarHeight();
+  // версия сборки на стартовом экране и в меню паузы (Esc)
+  const sv=document.getElementById('startVer'); if(sv) sv.textContent='сборка '+gameVersion();
   // кнопки старта
   document.querySelectorAll('.diffBtn').forEach(b=>{
     b.onclick=()=>{ document.querySelectorAll('.diffBtn').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); Game.difficulty=b.dataset.diff; };

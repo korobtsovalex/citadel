@@ -147,3 +147,6 @@ html,body { width:100%; height:100%; overflow:hidden; background:#101418; font-f
 #pauseStats b { color:#ffd77a; }
 #endStats { text-align:left; font-size:14px; line-height:1.9; background:rgba(0,0,0,.25); border-radius:8px; padding:12px 18px; margin:14px 0 22px; display:inline-block; }
 #endStats b { color:#ffd77a; }
+/* версия сборки — в меню паузы (настройки) и на стартовом экране */
+.verNote { margin-top:16px; font-size:12px; color:#9c8f72; letter-spacing:.5px; }
+#startVer { color:#ffd77a; }
