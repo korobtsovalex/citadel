@@ -578,6 +578,18 @@ function applyHit(attType, owner, def, isRanged, from){
     def.order={kind:'attack', tid:tgt.id}; def.target=tgt;
     def.path=null; def.needsPath=true;
   }
+  // ОТВЕТ «ОСАЖДАЮЩЕГО»: юнит, вцепившийся в здание/башню, переключается на
+  // полевой ЮНИТ, который его ударил — защита способна отогнать штурмующих от
+  // стен (в первую очередь тараны и катапульты, иначе они беспомощны).
+  // Границы правила: в бою юнит-против-юнита цель НЕ меняем (добиваем выбранного,
+  // см. тест 5 retaliatecheck); выстрел башни (from = здание) осадного от стены
+  // НЕ отрывает — иначе гарнизонная башня сама «уводила» бы тараны с ворот.
+  if(from && !isBuilding(def) && !isBuilding(from) && def.type!=='peasant' &&
+     from.owner!==def.owner && from.hp>0 && (canHitAir(def)||!from.flying) &&
+     def.order.kind==='attack' && def.target && isBuilding(def.target) && def.target.hp>0){
+    def.order={kind:'attack', tid:from.id}; def.target=from;
+    def.path=null; def.needsPath=true;
+  }
   // РАЗБОЙНИКИ (охрана лагеря, owner 2) отвечают ТОМУ, кто их бьёт, — даже когда
   // уже сцепились с другим (классический кайт «подстрелить одного»), и по выстрелам
   // вражеской башни. Кулдаун смены 3с — анти-кайт: перекидывать охраны с лучника на

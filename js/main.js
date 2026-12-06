@@ -503,8 +503,11 @@ function gameVersion(){
    подсказку перекрывало — держим --barH по фактической высоте панели. */
 function trackBarHeight(){
   const bar=document.getElementById('bottombar');
-  if(!bar) return;
-  const set=()=>document.documentElement.style.setProperty('--barH', bar.offsetHeight+'px');
+  // guard на documentElement: в браузере он есть всегда, а headless-моки
+  // DOM (tools/rendertest.js) его не определяют — boot() не должен падать
+  const de=document.documentElement;
+  if(!bar||!de||!de.style) return;
+  const set=()=>de.style.setProperty('--barH', bar.offsetHeight+'px');
   if(typeof ResizeObserver!=='undefined'){ new ResizeObserver(set).observe(bar); }
   else { window.addEventListener('resize', set); }
   set();
