@@ -26,8 +26,8 @@ const BUILD = {
   // Башня стреляет, только когда в ней гарнизон (до 2 лучников): заводить — ПКМ
   // лучником по своей башне, выводить — кнопкой в контекстной панели башни.
   tower:   {name:'Башня', cat:'def', cost:{w:40,s:80}, time:15, hp:800, fp:1, img:'tower2_f0', frames:true, flip:false, scale:.6, vision:9, armor:5, garrisonMax:2},
-  // Канонирская башня: автономная тяжёлая артиллерия (без гарнизона). Ядро: 75 прямое +
-  // 35 splash в 1.5 тайла раз в 5.6с; мёртвая зона 1.5 тайла у основания; бьёт и по воздуху (дракон).
+  // Канонирская башня: автономная тяжёлая артиллерия (без гарнизона). Ядро: 40 прямое +
+  // 15 splash в 1.5 тайла раз в 5.6с; мёртвая зона 1.5 тайла у основания; бьёт и по воздуху (дракон).
   cannon:  {name:'Канонирская башня', cat:'def', cost:{w:60,s:120,i:50}, time:22, hp:1100, fp:1, img:'cannon_f0', frames:true, flip:false, scale:.6, vision:8, armor:6},
 };
 
@@ -36,15 +36,15 @@ const UNIT = {
   peasant:  {name:'Крестьянин', cost:{}, time:0, hp:40, dmg:3, as:.9, range:0, speed:1.9, armor:0, worker:true, sight:6, sprite:'settleman', scale:.05, sel:16, mass:.8},
   spearman: {name:'Копейщик', cost:{f:20,w:15}, time:6, hp:80, dmg:12, as:1.2, range:0, speed:1.6, armor:2, sight:7, sprite:'spiker', scale:.052, sel:16, bonus:{swordsman:1.5}, mass:1},
   archer:   {name:'Лучник', cost:{f:25,w:25}, time:8, hp:60, dmg:10, as:1.5, range:5, speed:1.2, armor:1, sight:8, sprite:'asher', scale:.058, sel:16, bonus:{spearman:1.5}, mass:.9},
-  swordsman:{name:'Мечник', cost:{f:40,i:30}, time:12, hp:180, dmg:25, as:1.4, range:0, speed:.75, armor:6, sight:7, sprite:'swordman', scale:.056, sel:18, rangedResist:.5, mass:1.5},
+  swordsman:{name:'Мечник', cost:{f:40,i:30}, time:12, hp:180, dmg:20, as:1.4, range:0, speed:.75, armor:6, sight:7, sprite:'swordman', scale:.056, sel:18, rangedResist:.5, mass:1.5},
   ram:      {name:'Таран', cost:{f:50,w:80,i:20}, time:18, hp:350, dmg:80, as:2.5, range:0, speed:.5, armor:3, sight:5, sprite:'taran', scale:.055, sel:26, siegeOnly:true, bonus:{__building:2}, mass:3},
-  catapult: {name:'Катапульта', cost:{f:60,w:100,i:40}, time:25, hp:200, dmg:65, as:4.0, range:6.4, speed:.5, armor:1, sight:9, sprite:'katalulta', flip:false, scale:.055, sel:26, aoe:1.3, bonus:{__building:1.5}, mass:3},   // бьёт и по войскам (навес, сплэш) — не только осадная
+  catapult: {name:'Катапульта', cost:{f:60,w:100,i:40}, time:25, hp:200, dmg:40, as:4.0, range:6.4, speed:.5, armor:1, sight:9, sprite:'katalulta', flip:false, scale:.055, sel:26, aoe:1.3, bonus:{__building:1.5}, mass:3},   // бьёт и по войскам (навес, сплэш) — не только осадная
   dragon:   {name:'Дракон', cost:{}, time:0, hp:1350, dmg:45, splash:20, as:2.5, range:3, speed:1.2, armor:2, sight:12, sprite:'dragon', scale:.14, sel:20, flying:true},   // нейтральный босс «Налёт дракона»
 };
 // в воздухе может атаковать только дальний бой/осадные (лучник range>0, катапульта range>0, башни отдельно)
 function canHitAir(u){ return UNIT[u.type] && UNIT[u.type].range>0; }
 // служебная запись НЕ-юнита: урон ядра Канонирской башни (computeDamage/сплэш)
-UNIT.cannon = {name:'Ядро', dmg:75, splash:35, as:5.6, range:7, speed:0, armor:0};   // выстрел раз в 5.6с (−50% скорости)
+UNIT.cannon = {name:'Ядро', dmg:40, splash:15, as:5.6, range:7, speed:0, armor:0};   // выстрел раз в 5.6с (−50% скорости)
 
 /* ================= СОБЫТИЕ «НАЛЁТ ДРАКОНА» =================
    Каждые 480–720с у ЦИТАДЕЛИ каждого игрока появляется свой дракон (нейтрал).
@@ -1335,7 +1335,7 @@ function projTick(p, dt){
   const dx=tx-p.x, dy=ty-p.y; const d=Math.hypot(dx,dy); const step=PROJ_SPEED*TILEPX*dt;
   if(d<=step){ p.dead=true;
     if(p.type==='cannon'){
-      // ядро: прямой удар 75 (через common-броню) + splash 35 всем врагам в 1.5 тайла
+      // ядро: прямой удар 40 (через common-броню) + splash 15 всем врагам в 1.5 тайла
       applyHit('cannon',p.owner,tgt,true,p.src);
       for(const e of G.units.slice()){
         if(e===tgt||e.owner===p.owner||e.hp<=0||e.garrisonB) continue;
@@ -1382,7 +1382,7 @@ function buildingTick(b, dt){
     if(got>0) b.hp=Math.min(b.maxHp,b.hp+got);
   }
   // КАНОНИРСКАЯ башня: автономна сразу после постройки (гарнизон не нужен).
-  // Тяжёлое ядро: прямое попадание 75 + splash 35 в радиусе 1.5 тайла; бьёт по
+  // Ядро: прямое попадание 40 + splash 15 в радиусе 1.5 тайла; бьёт по
   // земле и по воздуху (дракон). Мёртвая зона — ближе 1.5 тайла к основанию.
   if(b.type==='cannon'){
     b._cd-=dt;

@@ -1,7 +1,7 @@
 'use strict';
-/* Канонирская башня: автономный огонь (без гарнизона), ядро 75 прямое + splash 35
+/* Канонирская башня: автономный огонь (без гарнизона), ядро 40 прямое + splash 15
    в радиусе 1.5 тайла, мёртвая зона <1.5 тайла, дальность 7, бьёт воздух (дракон),
-   приоритет осадным; характеристики по ТЗ. */
+   приоритет осадным; характеристики по ТЗ (баланс: 5.6с между выстрелами). */
 const fs=require('fs'),vm=require('vm'),path=require('path');
 const root=path.join(__dirname,'..');
 function mkCtx(){ return new Proxy({}, {get:(t,p)=>{ if(p==='canvas')return {}; return (...a)=>({width:10,addColorStop(){}}); }, set:()=>true}); }
@@ -28,7 +28,7 @@ const flat=(cx,cy)=>{ for(let dx=-10;dx<=10;dx++)for(let dy=-10;dy<=10;dy++){ co
 /* 1. таблица баланса по ТЗ */
 const C=BUILD.cannon;
 r.push((C.cost.w===60&&C.cost.s===120&&C.cost.i===50&&C.time===22&&C.hp===1100&&C.armor===6?'PASS':'FAIL:'+JSON.stringify(C.cost)+' '+C.hp+'/'+C.armor)+'  1 stats 60w/120s/50i, 22s, 1100hp, armor6');
-r.push((UNIT.cannon.dmg===75&&UNIT.cannon.splash===35&&UNIT.cannon.as===2.8&&UNIT.cannon.range===7?'PASS':'FAIL')+'  2 cannon 75dmg/35splash/2.8s/7rng');
+r.push((UNIT.cannon.dmg===40&&UNIT.cannon.splash===15&&UNIT.cannon.as===5.6&&UNIT.cannon.range===7?'PASS':'FAIL')+'  2 cannon 40dmg/15splash/5.6s/7rng');
 
 /* 4. автономна: стреляет БЕЗ гарнизона сразу после постройки */
 clean(); flat(20,20);
@@ -39,12 +39,14 @@ for(let i=0;i<30*6 && !shot;i++){ simTick(1/30); if(G.projs.some(p=>p.type==='ca
 r.push((shot?'PASS':'FAIL')+'  4 fires autonomously without garrison');
 r.push((towerGarrison(c1)===0?'PASS':'FAIL')+'  4b no garrison involved');
 
-/* 5. прямое попадание 75: убивает копейщика (80) с одного ядра */
+/* 5. прямое попадание = dmg − броня: копейщик (80hp, armor2) теряет 38 */
 clean(); flat(20,20);
 const c2=addBuilding(0,'cannon',20,20,null); c2.built=true;
 const sp=addUnit(1,'spearman',24,20,null);
-for(let i=0;i<30*10 && sp.hp>0;i++) simTick(1/30);
-r.push((sp.hp<=0?'PASS':'FAIL:hp='+sp.hp)+'  5 direct hit kills spearman (80hp->0)');
+const spHp=sp.hp;
+for(let i=0;i<30*8 && spHp-sp.hp===0;i++) simTick(1/30);
+{ const want=Math.max(1,UNIT.cannon.dmg-UNIT.spearman.armor);   // 40-2=38
+  r.push((spHp-sp.hp===want?'PASS':'FAIL:lost '+(spHp-sp.hp)+' want '+want)+'  5 direct hit = dmg - armor on spearman'); }
 
 /* 6. splash 35: сосед в <1.5 тайла получает урон, дальний — нет (до первого взрыва)
    внимание: «ближе к башне» в изометрии считается в пикселях — цель ставим самой близкой */
@@ -78,15 +80,15 @@ addUnit(1,'spearman',28,20,null);
 let shot9=false; for(let i=0;i<30*8 && !shot9;i++){ simTick(1/30); if(G.projs.some(p=>p.type==='cannon')) shot9=true; }
 r.push((!shot9?'PASS':'FAIL')+'  8b out of range at 8 tiles');
 
-/* 9. бьёт ДРАКОНА: 75 прямое минус common-броня дракона (air) */
+/* 9. бьёт ДРАКОНА: прямое попадание минус common-броня дракона */
 clean(); flat(20,20);
 const c7=addBuilding(0,'cannon',20,20,null); c7.built=true;
 const drg=addUnit(2,'dragon',24,20,null); drg.flying=true; drg._prey=1;   // летит к чужой цитадели
 const drHp=drg.hp;
 for(let i=0;i<30*3.2;i++){ simTick(1/30); if(drHp-drg.hp>0) break; }      // до первого попадания
 r.push((drg.hp<drHp?'PASS':'FAIL')+'  9 cannon hits flying dragon');
-{ const direct=Math.max(1,75-2);   // броня дракона 2
-  r.push((drHp-drg.hp===direct?'PASS':'FAIL:lost '+(drHp-drg.hp)+' want '+direct)+'  9b direct hit = 75 - armor(2) = 73'); }
+{ const direct=Math.max(1,UNIT.cannon.dmg-2);   // броня дракона 2
+  r.push((drHp-drg.hp===direct?'PASS':'FAIL:lost '+(drHp-drg.hp)+' want '+direct)+'  9b direct hit = dmg - armor(2)'); }
 
 /* 10. приоритет осадным: рядом катапульта и мечник — ядро летит в катапульту */
 clean(); flat(20,20);
