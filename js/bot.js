@@ -16,6 +16,20 @@ const BOT_DIFF = {
    между волнами; maxWaves — сколько волн водит бот (hard — почти без передышки
    и волнами без конца). easy осаду по сути не водит (buildSiege:false). */
 
+/* ЛИЧНОСТИ бота (ТЗ-13): характер поверх сложности — выбирается случайно при
+   newGame и держится всю партию. Личность меняет приоритеты строек, порог
+   атаки и темп осады:
+   turtler  «Черепаха» — укрепления, башни, поздние немногочисленные волны;
+   runner   «Раннер»   — дешёвая пехота, ранний и частый напор, слабая экономика;
+   hoarder  «Жадина»   — second-economy: фермы/склады/каменоломни, длинные волны
+                        позднего крупного кулака.
+   Значения — ДЕЛЬТЫ к профилю сложности (складываются), так что «лёгкий
+   раннер» остаётся лёгким, а «сложная черепаха» — сложной. */
+const BOT_PERSONAS = {
+  turtler: {name:'Черепаха', atkNeed:+3, siegeFirst:+90,  waveGap:+30, maxWaves:-1, towers:4, walls:true,  spear:0.15, archer:0.3},
+  runner:  {name:'Рывок',    atkNeed:-2, siegeFirst:-60,  waveGap:-20, towers:1,    walls:false, spear:0.45, archer:0.2, swordsman:0.1},
+  hoarder: {name:'Жадина',   atkNeed:+1, siegeFirst:+45,  waveGap:0,   maxWaves:+2, towers:2,   walls:true, farms:1,    extraSiege:true},
+};
 function botApplyDifficulty(diff){
   const d=BOT_DIFF[diff]||BOT_DIFF.normal;
   G.bot.think=d.think; G.bot.gatherMult=d.gather; G.bot.buildSiege=d.buildSiege; G.bot.atkNeed=d.atkNeed;
@@ -23,7 +37,32 @@ function botApplyDifficulty(diff){
   G.bot.waveGap=d.waveGap; G.bot.maxWaves=d.maxWaves;
   G.players[1].gatherMult=d.gather;   // применяется в addResource
   G.players[0].gatherMult=1;
+  G.bot.recon={army:null, t:-999};   // разведданные: последняя увиденная армия P0 и когда
+  G.bot.scout=null;                  // активный разведчик
+  G.bot.scoutTimer=60;               // первую вылазку — через минуту
   G.bot.timer=1;
+}
+/* Выбор личности (newGame) — ОТДЕЛЬНО от сложности: многие смоук-тесты зовут
+   только botApplyDifficulty и должны сохранять «прежнее» поведение, поэтому
+   без выставленной G.bot.persona все правила ниже — как до фичи. */
+function botPickPersona(){
+  let pn=G.bot.persona;
+  if(!pn || !BOT_PERSONAS[pn]){                 // уже задана (тест/сид) — держим, иначе случайно
+    const keys=Object.keys(BOT_PERSONAS);
+    pn=keys[ri(0,keys.length-1)];
+  }
+  G.bot.persona=pn;
+  const q=BOT_PERSONAS[pn];
+  G.bot.atkNeed=Math.max(4,(G.bot.atkNeed||6)+(q.atkNeed||0));
+  G.bot.siegeFirst=Math.max(90,(G.bot.siegeFirst||240)+(q.siegeFirst||0));
+  G.bot.waveGap=Math.max(15,(G.bot.waveGap||60)+(q.waveGap||0));
+  if(q.maxWaves) G.bot.maxWaves=Math.max(1,(G.bot.maxWaves||1)+q.maxWaves);
+  // правила строек/найма личности (без вызова — прежние дефолты ниже по коду)
+  G.bot.mix={spear:q.spear||0, archer:q.archer||0, swordsman:q.swordsman||0};
+  G.bot.towers=q.towers||2;
+  G.bot.wantWalls=!!q.walls;
+  G.bot.wantFarms=q.farms||0;
+  G.bot.extraSiege=!!q.extraSiege;
 }
 
 /* --- половина карты бота: тайлы с tx+ty >= MAP --- */
@@ -95,6 +134,52 @@ function botFreeAround(tx,ty){
 function botNearestOf(u,list){ let best=null,bd=1e18;
   for(const b of list){ const c=buildingCenter(b); const d=Math.hypot(u.x-c.x,u.y-c.y); if(d<bd){bd=d;best=b;} } return best; }
 
+/* ============ РАЗВЕДКА (ТЗ-14) ============
+   Раз в ~минуту (в фазе экономики) бот отправляет одного бойца к Цитадели
+   игрока. Пока разведчик жив, бот переписывает G.bot.recon — численность армии
+   игрока возле базы (что реально видно разведчику, без чтения данных). Свежее
+   наблюдение (<90с) сдвигает порог штурма: большая армия — ждать, база пуста —
+   идти раньше. Разведчик идёт ordinary move (не attack-move): не лезет в стычки
+   по дороге; у базы его может съесть оборона — это нормально. */
+function botScoutTick(dt){
+  // разведчик шлётся только «боевым» ботом (botApplyDifficulty вызван): смоук-тесты
+  // с ручным G.bot без инициализации не должны получать лишние приказы юнитам
+  if(typeof G.bot.scoutTimer!=='number') return;
+  const r=G.bot.recon||(G.bot.recon={army:null,t:-999});
+  const sc=G.bot.scout && G.unitsById[G.bot.scout.id];
+  if(sc && sc.hp>0 && !sc.garrisonB){
+    const ek=b0(0);
+    if(ek){
+      const kc=buildingCenter(ek);
+      let n=0;
+      for(const u of G.units){
+        if(u.owner!==0||UNIT[u.type].worker||u.garrisonB||u.flying) continue;
+        if(Math.hypot(u.x-kc.x,u.y-kc.y)<=10*TILEPX) n++;
+      }
+      r.army=n; r.t=G.time;
+    }
+    return;
+  }
+  G.bot.scout=null;
+  G.bot.scoutTimer-=dt;
+  if(G.bot.scoutTimer>0) return;
+  if(G.bot.state!=='econ'){ G.bot.scoutTimer=10; return; }   // в атаке/обороне не до разведки
+  const k=b0(0); if(!k) return;
+  const cand=botArmy().filter(u=>!u.garrisonB&&!u.flying&&(u.order.kind==='idle'||u.order.kind==='stand'));
+  if(!cand.length){ G.bot.scoutTimer=15; return; }
+  cand.sort((a,b)=>(b.type==='archer')-(a.type==='archer'));   // лучник — дозорный
+  const u=cand[0];
+  issueMove([u], k.tx, k.ty, false);   // обычный марш, не attack-move: по дороге не ввязывается
+  G.bot.scout=u; G.bot.scoutTimer=50;
+}
+// Порог атаки с поправкой на разведку: только свежее наблюдение (<90с).
+function botEffNeed(){
+  const base=G.bot.atkNeed||6;
+  const r=G.bot.recon;
+  if(!r||r.army==null||G.time-r.t>90) return base;
+  return clamp(base + (r.army>8?3 : r.army>5?1 : r.army<=1?-1 : 0), 4, 20);
+}
+
 /* ============ ОСАДА: волны штурма ============
    Простого «все в атаку» не хватает ощущения осады. Теперь бот водит ВОЛНЫ:
    1) армия выросла (и лагерь построен, и время >= 4:00) — марш к точке сбора
@@ -122,7 +207,7 @@ function issueHold(u,pt){ if(!pt) return; u.order={kind:'hold', tx:pt[0], ty:pt[
 function botSiegeTick(dt){
   const s=G.siege; if(!s) return;
   const ek=b0(0); if(!ek) return;
-  const army=botArmy().length, need=G.bot.atkNeed||6;
+  const army=botArmy().length, need=botEffNeed();
   if(s.phase==='none'){
     // условия старта волны — из профиля сложности; после отбоя предыдущей волны
     // действует передышка nextWave; лимит maxWaves ограничивает напор (hard — ∞)
@@ -177,7 +262,7 @@ function botAssignAttack(units){
   G.bot._atkSeed=(G.bot._atkSeed||0)+0.35;           // точки охвата не повторяются между волнами
   const eb=G.buildings.filter(b=>b.owner===0&&b.built&&b.hp>0);
   if(!eb.length){ issueMove(units,ek.tx,ek.ty,true); return; }
-  const army=botArmy().length, need=G.bot.atkNeed||6;
+  const army=botArmy().length, need=botEffNeed();
   const list=units.slice();
   // --- диверсия в тыл: экономическая постройка дальше всего от донжона ---
   if(army>=need+4){
@@ -236,9 +321,12 @@ function botAssignAttack(units){
 /* --- проверка состояний (раз в интервал мышления) --- */
 function botCheckState(){
   const army=botArmy().length;
-  const need = G.bot.atkNeed||6;
+  const need = botEffNeed();
   let st='econ';
-  if(enemiesOnBotHalf()>=3 || botKeepHpFrac()<0.7) st='defense';
+  // «Черепаха» бьёт тревогу раньше (донжон цел на 85%+ и есть >=3 башни — ей
+  // есть чем ответить); остальные — по прежнему порогу 0.7
+  const defTh=(G.bot.persona==='turtler' && countBuilt(1,'tower')>=3) ? 0.85 : 0.7;
+  if(enemiesOnBotHalf()>=3 || botKeepHpFrac()<defTh) st='defense';
   else if(army>=need || (G.time>300 && army>=need-2)) st='attack';
   if(st!==G.bot.state){
     G.bot.state=st;
@@ -271,15 +359,20 @@ function botBuildOrTrain(type){
 function botThinkEcon(){
   const p=G.players[1];
   const farms=countBuilt(1,'farm');
+  const b=G.bot;
   // Еда — приоритет жизни: без фермы экономика рушится. Строим рано и держим >=2.
   if((farms<1 || p.res.f<80) && p.res.w>=40){ if(botBuildOrTrain('farm')) return true; }
   if(countBuilt(1,'sawmill')<2 && p.res.w>=30){ if(botBuildOrTrain('sawmill')) return true; }
   if(farms<2 && p.res.f<110 && p.res.w>=40){ if(botBuildOrTrain('farm')) return true; }
   if(countBuilt(1,'quarry')<1 && p.res.w>=50 && p.res.s>=10){ if(botBuildOrTrain('quarry')) return true; }
+  // «Жадина»: сверх базовых держит ещё N ферм — длинная экономика под поздний кулак
+  if(b.wantFarms && farms<2+b.wantFarms && p.res.w>=40){ if(botBuildOrTrain('farm')) return true; }
   // дома под население (выше приоритета: без жилья и авто-прирост, и «Привлечь» стоят)
   if(p.res.w>=30 && totalSouls(1)>=p.popMax-1){ if(botBuildOrTrain('house')) return true; }
   if(!botHasBuilt('barracks') && p.res.w>=80 && p.res.s>=40){ if(botBuildOrTrain('barracks')) return true; }
   if(countBuilt(1,'ironsite')<1 && p.res.w>=60 && p.res.s>=30){ if(botBuildOrTrain('ironsite')) return true; }
+  // «Черепаха»/«Жадина» крепят периметр ЗАРАНЕЕ (прежний бот латает стены лишь после пролома)
+  if(b.wantWalls && countBuilt(1,'wall')<6 && p.res.s>=20 && p.res.w>=10){ if(botBuildOrTrain('wall')) return true; }
   // склад при заполнении
   if(p.res.w>storageCap(1)*0.8){ if(botBuildOrTrain('store')) return true; }
   // крестьяне: авто-прирост замка только до 10 — дальше бот сам «Привлекает» за еду.
@@ -330,13 +423,19 @@ function botThinkDefense(){
   // P1: стена разрушена (построено больше, чем стоит целых) и хватает камня -> Стена
   const walls=G.buildings.filter(b=>b.owner===1&&b.type==='wall').length;
   if(G.stats[1].wallsBuilt>walls && p.res.s>=20 && p.res.w>=10){ if(botBuildOrTrain('wall')) return true; }
-  // P2: Лучник
-  if(trainStart(1,'archer')) return true;
-  // P3: Копейщик или Мечник
+  // P2/P3: найм — порядок по «смеси» личности (без личности — как раньше:
+  // лучник, мечник, копейщик)
+  const mix=G.bot.mix;
+  if(mix && mix.spear>(mix.archer||0)){
+    if(trainStart(1,'spearman')) return true;
+    if(trainStart(1,'archer')) return true;
+  } else {
+    if(trainStart(1,'archer')) return true;
+  }
   if(trainStart(1,'swordsman')) return true;
-  if(trainStart(1,'spearman')) return true;
-  // подкрепление экономики обороны: башня у донжона
-  if(countBuilt(1,'tower')<2 && p.res.s>=80 && p.res.w>=40){ const s=botFindSpot('tower',6); if(s) return tryPlace(1,'tower',s[0],s[1]); }
+  if(!mix || mix.spear<=(mix.archer||0)){ if(trainStart(1,'spearman')) return true; }
+  // подкрепление экономики обороны: башня у донжона (лимит — из личности)
+  if(countBuilt(1,'tower')<(G.bot.towers||2) && p.res.s>=80 && p.res.w>=40){ const s=botFindSpot('tower',6); if(s) return tryPlace(1,'tower',s[0],s[1]); }
   // жильё и крестьяне даже в фазе штурма: без них армия «сдыхается» (каждый найм — минус крестьянин)
   if(p.res.w>=30 && totalSouls(1)>=p.popMax-1){ if(botBuildOrTrain('house')) return true; }
   if(peasantCount(1)+p.trainQ.length<12 && canRecruitPeasant(1) && p.res.f>=150){ if(recruitPeasant(1)) return true; }
@@ -355,9 +454,19 @@ function botThinkAttack(){
   }
   // P2: Таран (если есть Лагерь и ресурсы)
   if(G.bot.buildSiege && botHasBuilt('siege') && trainStart(1,'ram')) return true;
-  // P3: тратить лишние ресурсы на Лучников и Копейщиков
-  if(trainStart(1,'archer')) return true;
-  if(trainStart(1,'spearman')) return true;
+  // «Жадина»: большой осадный кулак — сверх таранов копит катапульты (базовый
+  // бот их не нанимает)
+  if(G.bot.extraSiege && G.bot.buildSiege && botHasBuilt('siege') && botCountType('catapult')<2 && trainStart(1,'catapult')) return true;
+  // P3: тратить лишние ресурсы на пехоту — порядок по «смеси» личности
+  // (без личности — прежний порядок: лучник, копейщик, мечник)
+  const mixA=G.bot.mix;
+  if(mixA && mixA.spear>(mixA.archer||0)){
+    if(trainStart(1,'spearman')) return true;
+    if(trainStart(1,'archer')) return true;
+  } else {
+    if(trainStart(1,'archer')) return true;
+    if(trainStart(1,'spearman')) return true;
+  }
   if(trainStart(1,'swordsman')) return true;
   // жильё/крестьяне: армия тратит людей — пополняем и дом, и приток
   if(p.res.w>=30 && totalSouls(1)>=p.popMax-1){ if(botBuildOrTrain('house')) return true; }
@@ -411,6 +520,7 @@ function botControl(){
 function updateBot(dt){
   if(!G || G.over) return;
   G.bot.timer-=dt;
+  botScoutTick(dt);
   botSiegeTick(dt);
   botControl();
   if(G.bot.timer<=0){ G.bot.timer=G.bot.think||3; botThink(); }

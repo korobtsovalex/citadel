@@ -251,6 +251,10 @@ function render(){
   // туман войны поверх мира
   drawFog(ctx);
 
+  // ночь: синий тон поверх мира и тумана (экранный слой — кнопки/текст — не трогает)
+  const nk = nightFactor();
+  if(nk>0.01){ ctx.fillStyle=`rgba(14,22,52,${(0.42*nk).toFixed(3)})`; ctx.fillRect(-O.x-2000,-O.y-2000,RENDER.ground.width+4000,RENDER.ground.height+4000); }
+
   // экранный слой: рамка выделения
   ctx.setTransform(1,0,0,1,0,0);
   if(Game.drag){

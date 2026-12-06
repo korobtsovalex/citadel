@@ -80,6 +80,17 @@ function summonDragon(pid){
   return u;
 }
 function spawnDragons(){ for(const pid of [0,1]) summonDragon(pid); }
+/* ================= ЦИКЛ ДЕНЬ/НОЧЬ =================
+   nightFactor(): 0 — день, 1 — полночь; плавный косинусный цикл DAY_CYCLE сек
+   (первый такт партии — всегда день: t=0). Ночью обзор −40% (computeFog), мир
+   тонирован (render), а драконы прилетают на 30% чаще, если таймер обнуляется
+   в ночи. Симуляция честная для обеих сторон: бот тоже теряет обзор. */
+const DAY_CYCLE=150;   // сек полного цикла: ~полторы минуты дня, столько же сумерек/ночи
+function nightFactor(){
+  const t=(G.time%DAY_CYCLE)/DAY_CYCLE;
+  const g=0.5-0.5*Math.cos(2*Math.PI*t);   // 0 в полнодень (t=0), 1 в полночь
+  return clamp((g-0.5)*2,0,1);             // «ночь» только второй половины цикла: день остаётся днём
+}
 function dragonEventTick(dt){
   G.dragonTimer-=dt;
   // предупреждение за 5 секунд до появления (один раз на дракона события)
@@ -93,7 +104,11 @@ function dragonEventTick(dt){
     }
     if(Game&&Game.sound) Game.sound.roar();
   }
-  if(G.dragonTimer<=0){ G.dragonTimer=rnd(480,720); G._dragonWarned=false; spawnDragons(); }
+  if(G.dragonTimer<=0){
+    // «ночь — время дракона»: интервал короче на треть, если обнулился в ночи
+    G.dragonTimer=rnd(480,720)*(1-0.3*nightFactor());
+    G._dragonWarned=false; spawnDragons();
+  }
   G.dragonWarn=G.dragonWarn.filter(w=>G.time<w.until);
 }
 function dragonTick(u, dt){
@@ -561,7 +576,8 @@ function applyHit(attType, owner, def, isRanged, from){
   if(def.hp<=0) return;
   // матрица целей: дракон В ВОЗДУХЕ — по нему бьёт только дальний бой и осадные
   if(def.flying){ const adef=UNIT[attType]; if(!adef||!(adef.range>0)) return; }
-  const dmg=Math.max(1,Math.round(computeDamage(attType, def)*bladeMul(attType,owner)));
+  // ветеранский бонус урона (+10% за ранг) — за самим атакующим юнитом
+  const dmg=Math.max(1,Math.round(computeDamage(attType, def)*bladeMul(attType,owner)*vetMul(from)));
   def.hp-=dmg;
   if(isBuilding(def)) def.lastHit=G.time;
   const c=entCenter(def); floaty(c.x,c.y-22,'-'+dmg, isRanged?'#ffd77a':'#ff6b5e');
@@ -616,8 +632,26 @@ function applyHit(attType, owner, def, isRanged, from){
     def.order={kind:'attack', tid:from.id}; def.target=from;
     def.path=null; def.needsPath=true; def._swCd=BANDIT_SWITCH_CD; def._aggro=0;
   }
-  if(def.hp<=0) destroyEntity(def, owner);
+  if(def.hp<=0){
+    // ВЕТЕРАНСТВО: боевой юнит, убивший вражеского юнита, получает очко.
+    // 3/7/12 убийств = ранги I/II/III: +10/20/30% урона и +10% maxHp за ранг
+    // (повышение лечит на столько же). Крестьяне и драконы опыта не берут.
+    if(from && !isBuilding(from) && !from.flying && from.owner<2 && def.owner!==from.owner &&
+       !isBuilding(def) && !UNIT[from.type].worker){
+      from.kills=(from.kills||0)+1;
+      const r=veteranRank(from.kills);
+      if(r>(from.rank||0)){
+        from.rank=r;
+        const bonus=UNIT[from.type].hp*0.1;
+        from.maxHp+=bonus; from.hp=Math.min(from.maxHp, from.hp+bonus);
+        floaty(from.x,from.y-44,'Ранг '+['','I','II','III'][r]+'!','#ffd77a');
+      }
+    }
+    destroyEntity(def, owner);
+  }
 }
+function veteranRank(kills){ return kills>=12?3 : kills>=7?2 : kills>=3?1 : 0; }
+function vetMul(u){ return (u && u.rank) ? 1+0.1*u.rank : 1; }
 /* Визуал разрушения здания (ТЗ-9): щебень ложится на место постройки и лежит
    до конца матча (new building перекроет), осколки разлетаются на ~1с, пыль
    поднимается и тает. Чистая графика: на симуляцию/проходимость не влияет. */
@@ -1523,8 +1557,10 @@ function revealCircle(fog,cx,cy,r){
 }
 function computeFog(pid){
   const p=G.players[pid]; p.fogVisible.fill(0);
-  for(const b of G.buildings) if(b.owner===pid){ const def=BUILD[b.type]; const t=tileToPx(b.tx+(b.fp-1)/2,b.ty+(b.fp-1)/2); revealCircleOn(p.fogVisible, pxToTile(t.x,t.y).x, pxToTile(t.x,t.y).y, def.vision||5); }
-  for(const u of G.units) if(u.owner===pid){ const t=uTile(u); revealCircleOn(p.fogVisible,t.x,t.y,UNIT[u.type].sight||6); }
+  // ночью обзор режет обеим сторонам одинаково (0.6×) — честный туман
+  const n=1-0.4*nightFactor();
+  for(const b of G.buildings) if(b.owner===pid){ const def=BUILD[b.type]; const t=tileToPx(b.tx+(b.fp-1)/2,b.ty+(b.fp-1)/2); revealCircleOn(p.fogVisible, pxToTile(t.x,t.y).x, pxToTile(t.x,t.y).y, (def.vision||5)*n); }
+  for(const u of G.units) if(u.owner===pid){ const t=uTile(u); revealCircleOn(p.fogVisible,t.x,t.y,(UNIT[u.type].sight||6)*n); }
   for(let i=0;i<p.fogExplored.length;i++) if(p.fogVisible[i]) p.fogExplored[i]=1;
 }
 function revealCircleOn(fog,cx,cy,r){

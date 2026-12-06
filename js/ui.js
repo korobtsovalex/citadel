@@ -30,7 +30,9 @@ function buildTopbar(){
   const pop=totalSouls(0);
   setText('rPop', pop+'/'+G.players[0].popMax);
   const t=Math.floor(G.time);
-  setText('matchTimer', String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0'));
+  // значок ночи: 🔆 день → 🌙 полночь (плавно по cycle)
+  const nk=nightFactor();
+  setText('matchTimer', (nk>0.5?'🌙 ':nk>0.02?'🌒 ':'🔆 ')+String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0'));
   document.getElementById('famineWarn').classList.toggle('hidden', p.res.f>0);
 }
 function setText(id,v){ const e=document.getElementById(id); if(e&&e.textContent!==v)e.textContent=v; }

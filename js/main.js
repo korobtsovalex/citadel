@@ -169,6 +169,9 @@ function newGame(diff){
   // стартовые здания бота чуть позже появятся по его логике
   Game.sel=[]; Game.buildMode=null; Game.pendingCmd=null;
   botApplyDifficulty(diff);
+  botPickPersona();   // характер бота: «Черепаха» / «Рывок» / «Жадина»
+  // раскрыть характер соперника — игрок заранее понимает, к чему готовиться
+  banner('Противник: '+(BOT_PERSONAS[G.bot.persona]||{}).name,'#c79bf2',5);
   computeFog(0); computeFog(1);
   // камера на базу игрока
   const c=buildingCenter(G.keep0); Game.cam.x=c.x; Game.cam.y=c.y-40; Game.cam.zoom=2;   // стартуем крупнее
@@ -263,7 +266,8 @@ function togglePause(force){
     document.getElementById('pauseStats').innerHTML=
       `В бою: <b>${fmtTime(G.time)}</b> · Карта: <b>${Game.mapSize==='big'?'большая':Game.mapSize==='small'?'маленькая':'средняя'}</b><br>`+
       `🪵 <b>${Math.floor(p.res.w)}</b> · 🪨 <b>${Math.floor(p.res.s)}</b> · ⛏ <b>${Math.floor(p.res.i)}</b> · 🍞 <b>${Math.floor(p.res.f)}</b><br>`+
-      `Армия: <b>${armyCount(0)}</b> · Уничтожено врагов: <b>${G.stats[0].killed}</b>`;
+      `Армия: <b>${armyCount(0)}</b> · Уничтожено врагов: <b>${G.stats[0].killed}</b><br>`+
+      `Характер противника: <b>${(BOT_PERSONAS[G.bot.persona]||{}).name||'—'}</b>`;
     const pv=document.getElementById('pauseVer'); if(pv) pv.textContent='Цитадель · сборка '+gameVersion();
     el0.classList.remove('hidden');
   } else { el.classList.add('hidden'); Game.sound && Game.sound.startMusic(); }   // сняли паузу — дрон возвращается
