@@ -408,7 +408,22 @@ function drawUnit(ctx,u){
   }
   // индикатор ноши у крестьянина
   if(u.carry&&u.carry.amt){ ctx.fillStyle='#ffe9b0'; ctx.beginPath(); ctx.arc(u.x+10,u.y-h-2,3.5,0,Math.PI*2); ctx.fill(); }
-  // маркер роли у бота? нет.
+  // метка отряда управления (Ctrl+1..9): цифра в кружке справа от юнита
+  if(u.owner===0){
+    const gk=unitGroupKey(u.id);
+    if(gk){
+      const gx=u.x+h*0.42, gy=u.y-h*0.78;
+      ctx.fillStyle='rgba(20,14,6,.85)'; ctx.beginPath(); ctx.arc(gx,gy,7,0,Math.PI*2); ctx.fill();
+      ctx.strokeStyle='#ffd77a'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.arc(gx,gy,7,0,Math.PI*2); ctx.stroke();
+      ctx.fillStyle='#ffe9b0'; ctx.font='bold 9px Arial'; ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(gk,gx,gy+0.5); ctx.textAlign='start'; ctx.textBaseline='alphabetic';
+    }
+  }
+}
+// id юнита -> клавиша его отряда ('1'..'9') или null
+function unitGroupKey(id){
+  for(const k in Game.groups) if(Game.groups[k].includes(id)) return k;
+  return null;
 }
 
 /* ---------- нейтральные цели: флаг каменоломни, лагерь разбойников ---------- */

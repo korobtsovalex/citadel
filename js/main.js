@@ -5,6 +5,8 @@ const Game = {
   assets:{}, cam:{x:0,y:0,zoom:2}, sel:[], buildMode:null, activeTab:'econ',
   difficulty:'easy', running:false, paused:false, mapSize:'medium', speed:5, drag:null, hoverTile:null,
   pendingCmd:null, keys:{}, sound:null, lastFrame:0, wallRot:0,
+  groups:{},        // отряды управления: '1'..'9' -> [id юнитов] (Ctrl+цифра — записать, цифра — вызвать)
+  lastGroup:null,   // {key, t} — для «двойное нажатие — центрировать камеру»
 };
 
 /* ---------- звук (WebAudio, без файлов) ---------- */
@@ -51,6 +53,7 @@ function makeSound(){
       g.gain.setValueAtTime(0.05,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.18);
       o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+0.2); },
     select(){ blip(880,0.045,'square',0.025); },                     // отклик на выделение
+    deny(){ blip(180,0.08,'square',0.03); blip(140,0.1,'square',0.03); },  // «нечего вызвать»
     ackMove(){ blip(620,0.06,'triangle',0.035); },                   // «иду»
     ackAttack(){ blip(300,0.07,'square',0.05); blip(210,0.09,'square',0.04); },  // «в бой»
     boom(){ blip(90,0.35,'sawtooth',0.08); blip(60,0.4,'square',0.05); },
@@ -191,6 +194,7 @@ function frame(ts){
   }
   if(G) render();
   if(G && Game.running){
+    groupPrune();   // отряды управления: выкинуть id погибших/гарнизонных
     Game._uiAcc=(Game._uiAcc||0)+dt;
     if(Game._uiAcc>0.25){ Game._uiAcc=0; refreshUI(); }
   }
@@ -357,10 +361,15 @@ function initInput(){
       else { for(const id of Game.sel){ const bb=G.buildingsById[id]; if(bb&&BUILD[bb.type]&&BUILD[bb.type].img2) bb.rot^=1; } }
     }
     if(Game.running && !Game.paused){
-      if(k==='1') trySelByType('peasant');
-      if(k==='2') trySelAll('spearman');
-      if(k==='3') trySelAll('archer');
-      if(k==='4') trySelAll('swordsman');
+      // отряды управления: Ctrl+1..9 — записать выделенных; 1..9 — вызвать
+      // (двойное нажатие — навести камеру). Браузеру цифры с Ctrl не отдаём.
+      if(k>='1' && k<='9'){
+        e.preventDefault();
+        if(e.ctrlKey) groupAssign(k);
+        // Alt+1..4 — по-прежнему «выделить всех этого типа» (прежние хоткеи)
+        else if(e.altKey){ const t=['peasant','spearman','archer','swordsman'][+k-1]; if(t) trySelByType(t); }
+        else groupRecall(k);
+      }
       if(k==='o' && G && !G.over) summonDragon(0);   // «Налёт»: дракон к моей Цитадели (тест/песочница)
     }
   });
@@ -420,6 +429,47 @@ function boxSelect(d,add,alt){
 const dedupe=arr=>Array.from(new Set(arr));
 function trySelByType(t){ Game.sel=G.units.filter(u=>u.owner===0&&u.type===t).map(u=>u.id); refreshUI(); }
 function trySelAll(t){ trySelByType(t); }
+
+/* ---------- отряды управления (Ctrl+1..9 записать, 1..9 вызвать) ---------- */
+/* Храним id юнитов; мертвые/гарнизонные отсеиваются при вызове. Повторное
+   Ctrl+цифра по пустому выделению — снять отряд. Двойное нажатие цифры —
+   камера на отряд (RTS-классика). */
+function groupAssign(key){
+  if(!G) return;
+  // записываем только своих негарнизонных юнитов из текущего выделения
+  const ids=Game.sel.map(id=>G.unitsById[id])
+                   .filter(u=>u&&u.owner===0&&!u.garrisonB)
+                   .map(u=>u.id);
+  if(!ids.length){ delete Game.groups[key]; if(Game.sound) Game.sound.click(); refreshUI(); return; }
+  Game.groups[key]=ids;
+  if(Game.sound) Game.sound.select();
+  refreshUI();
+}
+function groupRecall(key){
+  if(!G) return;
+  const ids=Game.groups[key];
+  const now=performance.now();
+  const dbl=Game.lastGroup && Game.lastGroup.key===key && now-Game.lastGroup.t<350;
+  Game.lastGroup={key, t:now};
+  if(!ids || !ids.length){ if(Game.sound) Game.sound.deny(); refreshUI(); return; }
+  const live=ids.map(id=>G.unitsById[id]).filter(u=>u&&u.owner===0&&!u.garrisonB&&u.hp>0);
+  if(!live.length){ delete Game.groups[key]; if(Game.sound) Game.sound.deny(); refreshUI(); return; }
+  Game.sel=live.map(u=>u.id);
+  if(dbl){   // центрируем камеру на середину отряда
+    let cx=0,cy=0; for(const u of live){cx+=u.x;cy+=u.y;} cx/=live.length; cy/=live.length;
+    Game.cam.x=cx; Game.cam.y=cy;
+  }
+  if(Game.sound) Game.sound.select();
+  refreshUI();
+}
+/* висячие id мёртвых юнитов чистим раз в кадр в main loop (дёшево) */
+function groupPrune(){
+  if(!G) return;
+  for(const key in Game.groups){
+    const ids=Game.groups[key].filter(id=>{ const u=G.unitsById[id]; return u&&u.owner===0&&!u.garrisonB&&u.hp>0; });
+    if(ids.length) Game.groups[key]=ids; else delete Game.groups[key];
+  }
+}
 
 function issueCommand(e){
   const selObjs=Game.sel.map(id=>G.buildingsById[id]||G.unitsById[id]).filter(Boolean);
