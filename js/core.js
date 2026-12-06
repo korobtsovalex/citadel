@@ -1,13 +1,29 @@
 'use strict';
 /* ================= CORE: constants, iso math, map, A* ================= */
 let MAP = 52;   // средний размер; маленький/большой выбираются на стартовом экране
+/* ---- настройки пользователя: localStorage (сложность/скорость/размер/река/звук) ----
+   Единая точка чтения/записи; вызывается из start-экрана. Ошибки приватного режима
+   не должны ломать игру — всё в try/catch. */
+const Settings = {
+  data:{ difficulty:'easy', mapSize:'medium', speed:5, river:true, sound:true },
+  load(){
+    try{
+      const raw=localStorage.getItem('castle.settings');
+      if(raw) Object.assign(this.data, JSON.parse(raw));
+    }catch(e){}
+    if(!BOT_PRESETS_SAFE(this.data)) this.data.difficulty='easy';
+  },
+  save(){ try{ localStorage.setItem('castle.settings', JSON.stringify(this.data)); }catch(e){} },
+  set(k,v){ this.data[k]=v; this.save(); },
+};
+function BOT_PRESETS_SAFE(d){ return d && ['easy','normal','hard'].includes(d.difficulty); }
 function setMapSize(kind){
   MAP = kind==='big' ? 104 : kind==='small' ? 35 : 52;   // средняя×2 / средняя/1.5
   P1_BASE[0]=P1_BASE[1]=MAP-9;   // массивы баз мутируем — ссылки во всех модулях сохраняются
   if(typeof RENDER!=='undefined') RENDER.GOFF.x=MAP*TW/2+102;   // запечённая земля под новый размер
 }
 const TW = 64, TH = 32;            // iso tile size (px at zoom 1)
-const TERRAIN = { GRASS:0, FERTILE:1, FOREST:2, ROCK:3, IRON:4 };
+const TERRAIN = { GRASS:0, FERTILE:1, FOREST:2, ROCK:3, IRON:4, WATER:5 };
 
 // tile types: 0 grass, 1 fertile, 2 forest, 3 rock, 4 iron
 let G = null; // game state, created in sim.js
@@ -58,7 +74,39 @@ function genMap(){
     }
   };
   clear(6,6); clear(MAP-11,MAP-11);
+  // Профиль карты «Река»: непроходимая река по эквидистанте от баз с бродами.
+  // Точечная симметрия строго сохранена: в координатах u=x+y, v=x−y отражение
+  // центра даёт u'=2(MAP-1)−u, v'=−v, поэтому река задаётся как |u−(MAP-1)| ≤ f(v)
+  // с ЧЁТНОЙ f — зеркало уходит ровно в саму себя, обе базы в равных условиях.
+  if(Settings.data.river) carveRiver(set,get);
   return t;
+}
+
+/* Река: ширина задается чётной функцией v=x−y (гарантия симметрии), броды —
+   зеркальными парами по v. Возвращает true, если река реально проложена. */
+function carveRiver(set,get){
+  const u0 = MAP-1;                       // ось симметрии по u
+  for(let y=0;y<MAP;y++) for(let x=0;x<MAP;x++){
+    const u=x+y, av=Math.abs(x-y);        // ширина — чётная функция v (симметрия!)
+    const w = 1 + 1.6*(1+Math.sin(av/5.5)) + 0.9*Math.cos(av/2.3+1.1);
+    if(Math.abs(u-u0) <= w) set(x,y,TERRAIN.WATER);
+  }
+  // Центральный мост: лагерь разбойников в центре (остров в реке) обязан быть
+  // достижим — читаем переправу шириной 2 по линии v=0 (самосимметрична) через
+  // всю полосу реки; лагерь стоит на переправе = плацдарм за горлышко.
+  const mcx=Math.round(u0/2);
+  for(let s=-9;s<=9;s++) for(const [ox,oy] of [[0,0],[1,0],[0,1],[1,1]])
+    set(mcx+s+ox, mcx+s+oy, TERRAIN.GRASS);
+  // Броды: симметричные пары по v. Река тянется по |u−u0|≤~6, поэтому брод
+  // прочищаем вдоль оси u (шаг по (1,1) = +2 к u) от центра на ±8 — перебивает
+  // любую ширину меандра; ширина перехода 2 тайла.
+  const fords = MAP===35 ? [ 8 ] : [ 12, 32 ];
+  for(const fv of fords) for(const vv of [fv,-fv]){
+    const cx=Math.round((u0+vv)/2), cy=Math.round((u0-vv)/2);   // точка оси на линии v=vv
+    for(let s=-9;s<=9;s++) for(const [ox,oy] of [[0,0],[1,0],[0,1],[1,1]])
+      set(cx+s+ox, cy+s+oy, TERRAIN.GRASS);
+  }
+  return true;
 }
 
 /* ------------------------------- A* ------------------------------- */
@@ -67,7 +115,7 @@ function genMap(){
 function tilePassable(tx,ty,pid){
   if(tx<0||ty<0||tx>=MAP||ty>=MAP) return false;
   const ter = G.map[ty*MAP+tx];
-  if(ter===TERRAIN.FOREST||ter===TERRAIN.ROCK||ter===TERRAIN.IRON) return false;
+  if(ter===TERRAIN.FOREST||ter===TERRAIN.ROCK||ter===TERRAIN.IRON||ter===TERRAIN.WATER) return false;
   const bid = G.buildingAt[ty*MAP+tx];
   if(!bid) return true;
   const b = G.buildingsById[bid];

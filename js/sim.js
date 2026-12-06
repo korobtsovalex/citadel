@@ -294,7 +294,7 @@ function canPlace(pid,type,tx,ty){
   for(let x=tx;x<tx+def.fp;x++) for(let y=ty;y<ty+def.fp;y++){
     if(G.buildingAt[y*MAP+x]) return false;
     const t=G.map[y*MAP+x];
-    if(t===TERRAIN.FOREST||t===TERRAIN.ROCK||t===TERRAIN.IRON) return false;
+    if(t===TERRAIN.FOREST||t===TERRAIN.ROCK||t===TERRAIN.IRON||t===TERRAIN.WATER) return false;
   }
   if(def.needT && !terrainUnder(tx,def.fp,ty,def.needT)) return false;
   return true;

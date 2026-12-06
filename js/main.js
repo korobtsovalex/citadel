@@ -9,9 +9,9 @@ const Game = {
 
 /* ---------- звук (WebAudio, без файлов) ---------- */
 function makeSound(){
-  let ac=null;
+  let ac=null, muted=false;
   const ctx=()=>{ if(!ac){ try{ac=new (window.AudioContext||window.webkitAudioContext)();}catch(e){} } return ac; };
-  function blip(freq,dur,type,vol){ const a=ctx(); if(!a) return;
+  function blip(freq,dur,type,vol){ const a=ctx(); if(!a||muted) return;
     const o=a.createOscillator(), g=a.createGain();
     o.type=type||'square'; o.frequency.value=freq; g.gain.value=vol||0.05;
     o.connect(g); g.connect(a.destination); o.start();
@@ -22,7 +22,7 @@ function makeSound(){
   //Brown-шум генерится ОДИН раз и переиспользуется — в бою эффекты идут пачками.
   let noiseBuf=null;
   function noise(dur,vol,fc){
-    const a=ctx(); if(!a) return;
+    const a=ctx(); if(!a||muted) return;
     if(!noiseBuf){
       noiseBuf=a.createBuffer(1, a.sampleRate*0.5, a.sampleRate);
       const d=noiseBuf.getChannelData(0); let last=0;
@@ -37,6 +37,7 @@ function makeSound(){
   }
   return {
     resume(){ const a=ctx(); if(a&&a.state==='suspended')a.resume(); },
+    setMuted(m){ muted=!!m; },
     click(){ blip(520,0.07,'square',0.04); },
     place(){ blip(300,0.12,'triangle',0.06); },
     // --- боевые эффекты: вызываются из sim.js через sndFx (с глобальным троттлингом) ---
@@ -44,7 +45,7 @@ function makeSound(){
     shoot(){ noise(0.05,0.045,2600); },                              // свист выпущенной стрелы
     siege(){ noise(0.22,0.10,420); blip(70,0.25,'triangle',0.05); }, // бросок катапульты
     breath(){ noise(0.5,0.12,650); blip(55,0.5,'sawtooth',0.06); },  // огненное дыхание дракона
-    die(){ const a=ctx(); if(!a)return; const t=a.currentTime;       // гибель юнита
+    die(){ const a=ctx(); if(!a||muted)return; const t=a.currentTime;       // гибель юнита
       const o=a.createOscillator(), g=a.createGain();
       o.type='sawtooth'; o.frequency.setValueAtTime(240,t); o.frequency.exponentialRampToValueAtTime(70,t+0.16);
       g.gain.setValueAtTime(0.05,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.18);
@@ -54,7 +55,7 @@ function makeSound(){
     ackAttack(){ blip(300,0.07,'square',0.05); blip(210,0.09,'square',0.04); },  // «в бой»
     boom(){ blip(90,0.35,'sawtooth',0.08); blip(60,0.4,'square',0.05); },
     horn(){   // боевой рог (осада): низкий подъём → сустейн → спад
-      const a=ctx(); if(!a) return; const t=a.currentTime;
+      const a=ctx(); if(!a||muted) return; const t=a.currentTime;
       const o=a.createOscillator(), g=a.createGain();
       o.type='sawtooth';
       o.frequency.setValueAtTime(140,t);
@@ -73,7 +74,7 @@ function makeSound(){
       o2.connect(g2); g2.connect(a.destination); o2.start(t); o2.stop(t+1);
     },
     roar(){   // низкий «рёв дракона»: глиссандирующая пила + саб-тон
-      const a=ctx(); if(!a) return;
+      const a=ctx(); if(!a||muted) return;
       const t=a.currentTime;
       const o=a.createOscillator(), g=a.createGain();
       o.type='sawtooth'; o.frequency.setValueAtTime(180,t); o.frequency.exponentialRampToValueAtTime(60,t+0.7);
@@ -166,6 +167,7 @@ function speedLabel(s){
 }
 function setGameSpeed(v){
   Game.speed=clamp(v|0,1,10);
+  Settings.set('speed',Game.speed);
   syncSpeedUI();
 }
 function syncSpeedUI(){
@@ -515,21 +517,33 @@ function trackBarHeight(){
 
 /* ---------- загрузочный экран / старт ---------- */
 function boot(){
+  // настройки из localStorage — до инициализации контролов, чтобы отразить их в UI
+  Settings.load();
   Game.sound=makeSound();
+  Game.sound.setMuted(!Settings.data.sound);
   initRender();
   initInput();
   trackBarHeight();
   // версия сборки на стартовом экране и в меню паузы (Esc)
   const sv=document.getElementById('startVer'); if(sv) sv.textContent='сборка '+gameVersion();
-  // кнопки старта
-  document.querySelectorAll('.diffBtn').forEach(b=>{
-    b.onclick=()=>{ document.querySelectorAll('.diffBtn').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); Game.difficulty=b.dataset.diff; };
+  // кнопки старта (выбор сохраняется в Settings — следующий запуск стартует с ним)
+  document.querySelectorAll('.diffBtn[data-diff]').forEach(b=>b.classList.toggle('sel',b.dataset.diff===Settings.data.difficulty));
+  document.querySelectorAll('.diffBtn[data-diff]').forEach(b=>{
+    b.onclick=()=>{ document.querySelectorAll('.diffBtn[data-diff]').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); Game.difficulty=b.dataset.diff; Settings.set('difficulty',b.dataset.diff); };
   });
+  Game.difficulty=Settings.data.difficulty;
   // размер карты: маленькая / средняя / большая
+  document.querySelectorAll('[data-size]').forEach(b=>b.classList.toggle('sel',b.dataset.size===Settings.data.mapSize));
   document.querySelectorAll('[data-size]').forEach(b=>{
-    b.onclick=()=>{ document.querySelectorAll('[data-size]').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); Game.mapSize=b.dataset.size; };
+    b.onclick=()=>{ document.querySelectorAll('[data-size]').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); Game.mapSize=b.dataset.size; Settings.set('mapSize',b.dataset.size); };
   });
+  Game.mapSize=Settings.data.mapSize;
+  // чекбоксы: река и звук
+  const rc=document.getElementById('riverChk'), sc=document.getElementById('soundChk');
+  if(rc){ rc.checked=Settings.data.river!==false; rc.onchange=()=>Settings.set('river',rc.checked); }
+  if(sc){ sc.checked=Settings.data.sound!==false; sc.onchange=()=>{ Settings.set('sound',sc.checked); Game.sound.setMuted(!sc.checked); if(sc.checked) Game.sound.click(); }; }
   // ползунок скорости: в стартовом меню и в меню паузы (общее значение Game.speed)
+  Game.speed=clamp(Settings.data.speed|0||5,1,10);
   for(const id of ['speedSlider','pauseSpeedSlider']){
     const el=document.getElementById(id);
     if(el) el.oninput=()=>{ setGameSpeed(+el.value); };

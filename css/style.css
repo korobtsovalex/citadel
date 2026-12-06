@@ -127,6 +127,9 @@ html,body { width:100%; height:100%; overflow:hidden; background:#101418; font-f
 /* выбор размера карты на стартовом экране */
 .sizeRow { display:flex; gap:8px; justify-content:center; align-items:center; margin-bottom:18px; }
 .sizeLbl { color:#cbbe9f; font-size:14px; font-weight:600; margin-right:2px; }
+/* чекбоксы профиля карты/звука на стартовом экране */
+.chkLbl { color:#cbbe9f; font-size:14px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px; user-select:none; }
+.chkLbl input { width:16px; height:16px; accent-color:#b8892f; cursor:pointer; }
 /* ползунок скорости игры (1..10, по умолчанию 5) */
 .speedSlider { -webkit-appearance:none; appearance:none; width:150px; height:6px; border-radius:3px;
   background:linear-gradient(90deg,#4a3417,#8a6a3a); outline:none; cursor:pointer; border:1px solid #6b4f2a; }

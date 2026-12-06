@@ -37,6 +37,13 @@ function bakeGround(){
     const p=tileToPx(tx,ty); const cx=p.x+O.x, cy=p.y+TH/2+O.y;
     const t=G.map[ty*MAP+tx];
     diamond(cx,cy);
+    if(t===TERRAIN.WATER){
+      // Река: глубокая сине-серая ромбовая «нота» со светлой волной поперёк
+      x.fillStyle='#2c5871'; x.fill();
+      x.strokeStyle='rgba(160,215,235,.35)'; x.lineWidth=1.5;
+      x.beginPath(); x.moveTo(cx-TW*0.22,cy+TH*0.10); x.lineTo(cx+TW*0.10,cy-TH*0.16); x.stroke();
+      continue;
+    }
     if(t===TERRAIN.FERTILE){ x.fillStyle='#7a6a2c'; x.fill(); }
     else { x.fillStyle='#55803a'; x.fill(); }
     const img=t===TERRAIN.FERTILE?mudImg:grassImg;
@@ -553,7 +560,7 @@ function drawBanner(ctx){
   ctx.restore();
 }
 /* ---------- миникарта ---------- */
-const MINI_COLORS=['#4e7a35','#7a6a2c','#2f5c22','#8b8b8b','#5d7f9e'];
+const MINI_COLORS=['#4e7a35','#7a6a2c','#2f5c22','#8b8b8b','#5d7f9e','#2c5871'];
 function drawMinimap(){
   const MW=RENDER.mini.width, mc=RENDER.mctx, S=MW/MAP;   // масштаб из фактического размера канваса
   mc.clearRect(0,0,MW,MW);
