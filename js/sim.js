@@ -124,6 +124,7 @@ function dragonTick(u, dt){
     if(Math.abs(c.x-u.x)>3) u.facing=c.x<u.x?-1:1;
     if(u.atkCd<=0){
       u.atkCd=def.as;
+      sndFx('breath');
       const owner=t.owner;   // жертва дракона (владелец цели)
       applyHit('dragon',2,t,false,u);
       const spl=1.5*TILEPX;
@@ -513,6 +514,16 @@ function stepAlong(u, dt, speedTiles){
 function floaty(x,y,text,color){ G.floaties.push({x,y,text,color,life:1.1}); }
 // крупная экранный плашкой по центру (фаза партии); рисует render.js поверх тумана
 function banner(text,color,dur){ G.banner={text, color:color||'#ffd77a', dur:dur||4, t0:G.time}; }
+/* Боевые звуки с ТРОТТЛИНГОМ: в бою эффекты идут пачками (десятки ударов в
+   тик) — не даём им наложить друг на друга. Минимальный зазор по каждому
+   эффекту; время — игровое (G.time), на паузе звуки и не должны играть. */
+const SND_GAP={hit:0.09, shoot:0.06, siege:0.55, breath:1.3, die:0.10};
+function sndFx(name){
+  if(!G || !Game || !Game.sound || !Game.sound[name]) return;
+  if(G.time-(SND_GAP['_'+name]||-9) < SND_GAP[name]) return;
+  SND_GAP['_'+name]=G.time;
+  Game.sound[name]();
+}
 function computeDamage(attType, def){
   const a=UNIT[attType];
   let dmg=a.dmg, mult=1;
@@ -536,6 +547,7 @@ function applyHit(attType, owner, def, isRanged, from){
   def.hp-=dmg;
   if(isBuilding(def)) def.lastHit=G.time;
   const c=entCenter(def); floaty(c.x,c.y-22,'-'+dmg, isRanged?'#ffd77a':'#ff6b5e');
+  if(def.type!=='dragon') sndFx('hit');   // звук попадания (троттлинг общий)
   // дракон «даёт сдачу»: цель меняется на обидчика, кулдаун смены 4с (анти-кайт
   // двумя лучниками) — пока он не истёк, добивает текущего
   if(def.flying && from && !isBuilding(from) && from.owner!==def.owner && from.hp>0){
@@ -597,6 +609,7 @@ function destroyEntity(e, killerPid){
   } else {
     const pid=e.owner, def=UNIT[e.type];
     G.units=G.units.filter(u=>u!==e); delete G.unitsById[e.id];
+    sndFx('die');
     // нейтралы (owner=2) не фигурируют в статистике игроков
     if(killerPid!=null&&killerPid<2) G.stats[killerPid].killed++;
     if(pid<2) G.stats[pid].lost++;
@@ -1303,7 +1316,8 @@ function fireProjectile(u,tgt){
     // визуально имитируется ростом масштаба снаряда 100% -> 160% -> 100%
     p.arc=true; p.dist0=Math.max(1, Math.hypot(c.x-p.x,c.y-p.y));
     p.x=u.x; p.y=u.y-30;
-  }
+    sndFx('siege');
+  } else sndFx('shoot');
   G.projs.push(p);
 }
 function projTick(p, dt){

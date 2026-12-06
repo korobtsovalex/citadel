@@ -18,10 +18,40 @@ function makeSound(){
     g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime+dur);
     o.stop(a.currentTime+dur+0.02);
   }
+  // шумовой «удар» (удары/стрелы/камни) вместо осцилляторов — звучит плотнее.
+  //Brown-шум генерится ОДИН раз и переиспользуется — в бою эффекты идут пачками.
+  let noiseBuf=null;
+  function noise(dur,vol,fc){
+    const a=ctx(); if(!a) return;
+    if(!noiseBuf){
+      noiseBuf=a.createBuffer(1, a.sampleRate*0.5, a.sampleRate);
+      const d=noiseBuf.getChannelData(0); let last=0;
+      for(let i=0;i<d.length;i++){ const w=Math.random()*2-1; last=(last+0.04*w)/1.04; d[i]=last*3.2; }
+    }
+    const src=a.createBufferSource(); src.buffer=noiseBuf; src.playbackRate.value=0.5/dur;
+    const f=a.createBiquadFilter(); f.type='lowpass'; f.frequency.value=fc||1000;
+    const g=a.createGain();
+    g.gain.setValueAtTime(vol||0.1,a.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001,a.currentTime+dur);
+    src.connect(f); f.connect(g); g.connect(a.destination); src.start();
+  }
   return {
     resume(){ const a=ctx(); if(a&&a.state==='suspended')a.resume(); },
     click(){ blip(520,0.07,'square',0.04); },
     place(){ blip(300,0.12,'triangle',0.06); },
+    // --- боевые эффекты: вызываются из sim.js через sndFx (с глобальным троттлингом) ---
+    hit(){ noise(0.09,0.09,800); },                                  // удар в ближнем бою / попадание стрелы
+    shoot(){ noise(0.05,0.045,2600); },                              // свист выпущенной стрелы
+    siege(){ noise(0.22,0.10,420); blip(70,0.25,'triangle',0.05); }, // бросок катапульты
+    breath(){ noise(0.5,0.12,650); blip(55,0.5,'sawtooth',0.06); },  // огненное дыхание дракона
+    die(){ const a=ctx(); if(!a)return; const t=a.currentTime;       // гибель юнита
+      const o=a.createOscillator(), g=a.createGain();
+      o.type='sawtooth'; o.frequency.setValueAtTime(240,t); o.frequency.exponentialRampToValueAtTime(70,t+0.16);
+      g.gain.setValueAtTime(0.05,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.18);
+      o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+0.2); },
+    select(){ blip(880,0.045,'square',0.025); },                     // отклик на выделение
+    ackMove(){ blip(620,0.06,'triangle',0.035); },                   // «иду»
+    ackAttack(){ blip(300,0.07,'square',0.05); blip(210,0.09,'square',0.04); },  // «в бой»
     boom(){ blip(90,0.35,'sawtooth',0.08); blip(60,0.4,'square',0.05); },
     horn(){   // боевой рог (осада): низкий подъём → сустейн → спад
       const a=ctx(); if(!a) return; const t=a.currentTime;
@@ -255,10 +285,30 @@ function initInput(){
     if(Game.drag){
       const d=Game.drag; Game.drag=null;
       const r=cv.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top;
+      const n0=Game.sel.length;
       if(Math.abs(d.x1-d.x0)<6 && Math.abs(d.y1-d.y0)<6) pickSingle(mx,my,d.added);
-      else boxSelect(d, e.shiftKey);
+      else boxSelect(d, e.shiftKey, e.altKey);
+      // отклик на выделение: тихий «пик», когда список реально изменился
+      if(Game.sound && Game.sel.length && (Game.sel.length!==n0 || !d.added)) Game.sound.select();
       refreshUI();
     }
+  });
+
+  // двойной клик по своему юниту — выделить всех юнитов этого типа
+  // (сначала на экране; если других на экране нет — по всей армии)
+  cv.addEventListener('dblclick', e=>{
+    if(!Game.running || e.button!==0) return;
+    const r=cv.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top;
+    const w=screenToWorld(mx,my);
+    let hit=null,bd=1e18;
+    for(const u of G.units){ if(u.owner!==0||u.garrisonB) continue;
+      const d=dist2(u.x,u.y-14,w.x,w.y); if(d<900&&d<bd){bd=d;hit=u;} }
+    if(!hit) return;
+    const same=type=>u.owner===0&&u.type===hit.type&&!u.garrisonB;
+    const hw=window.innerWidth/2/Game.cam.zoom, hh=window.innerHeight/2/Game.cam.zoom;
+    let list=G.units.filter(u=>same(u)&&Math.abs(u.x-w.x)<=hw&&Math.abs(u.y-14-w.y)<=hh);
+    if(list.length<2) list=G.units.filter(same);
+    if(list.length){ Game.sel=list.map(u=>u.id); if(Game.sound) Game.sound.select(); refreshUI(); }
   });
 
   cv.addEventListener('wheel', e=>{
@@ -341,14 +391,23 @@ function pickSingle(mx,my,add){
   }
   if(!add) Game.sel=[];
 }
-function boxSelect(d,add){
+function boxSelect(d,add,alt){
   const a=screenToTile(Math.min(d.x0,d.x1),Math.min(d.y0,d.y1));
   const b=screenToTile(Math.max(d.x0,d.x1),Math.max(d.y0,d.y1));
   const sel=add?Game.sel.slice():[];
   const w0=screenToWorld(Math.min(d.x0,d.x1),Math.min(d.y0,d.y1));
   const w1=screenToWorld(Math.max(d.x0,d.x1),Math.max(d.y0,d.y1));
-  let any=false;
-  for(const u of G.units){ if(u.owner!==0)continue; if(u.x>=w0.x&&u.x<=w1.x&&u.y>=w0.y-40&&u.y<=w1.y+10){ sel.push(u.id); any=true; } }
+  // в рамку попадают юниты своего владельца; военные — приоритет (RTS-классика):
+  // крестьяне не «размывают» боевое выделение. Alt+рамка — брать всех подряд.
+  const mil=[], civ=[];
+  for(const u of G.units){
+    if(u.owner!==0||u.garrisonB) continue;
+    if(u.x>=w0.x&&u.x<=w1.x&&u.y>=w0.y-40&&u.y<=w1.y+10){ (u.type==='peasant'?civ:mil).push(u.id); }
+  }
+  const any=mil.length||civ.length;
+  if(alt) sel.push(...mil,...civ);
+  else if(mil.length) sel.push(...mil);   // только армия
+  else if(civ.length) sel.push(...civ);   // рамка легла на мирных — берём их
   if(!any){ // здания
     const tx0=Math.min(a.tx,b.tx),tx1=Math.max(a.tx,b.tx),ty0=Math.min(a.ty,b.ty),ty1=Math.max(a.ty,b.ty);
     for(const bb of G.buildings){ if(bb.owner!==0)continue; if(bb.tx>=tx0&&bb.tx<=tx1&&bb.ty>=ty0&&bb.ty<=ty1) sel.push(bb.id); }
@@ -384,10 +443,10 @@ function issueCommand(e){
     }
   }
   if(enemy){
-    // атаковать
+    // атаковать — короткий «боевой» отклик вместо универсального клика
     issueAttackUnits(units, enemy);
     worldMarker('attack', entCenter(enemy).x, entCenter(enemy).y);
-    if(Game.sound) Game.sound.click();
+    if(Game.sound) Game.sound.ackAttack();
     refreshUI(); return;
   }
   // ПКМ крестьянами по СВОЕМУ повреждённому зданию — починить (после починки вернутся к работе)
@@ -412,6 +471,7 @@ function issueCommand(e){
   if(!gathered){
     issueMove(units, t.tx, t.ty, e.shiftKey); // Shift+ПКМ = attack-move
     worldMarker('move', tileToPx(t.tx,t.ty).x, tileToPx(t.tx,t.ty).y+TH/2);
+    if(Game.sound && units.length) Game.sound.ackMove();
   }
   refreshUI();
 }

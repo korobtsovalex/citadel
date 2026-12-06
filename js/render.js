@@ -387,11 +387,17 @@ function drawUnit(ctx,u){
       ctx.beginPath(); ctx.arc(u.x,u.y-h*0.2,h*0.12,0,Math.PI*2); ctx.fill();
     }
   }
-  // HP-бар
-  if(u.hp<u.maxHp){
-    const fr=u.hp/u.maxHp, bw=26;
-    ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillRect(u.x-bw/2, u.y-h-8, bw, 4);
-    ctx.fillStyle=u.owner===0?'#7de07d':'#ff6b5e'; ctx.fillRect(u.x-bw/2, u.y-h-8, bw*fr, 4);
+  // HP-бар над юнитом: военные — ВСЕГДА (в бою важно видеть состояние всего
+  // отряда сразу), крестьяне — только повреждённые (поле не пестрит).
+  const showHp = u.hp<u.maxHp || (!def.worker && !u.flying);
+  if(showHp){
+    const fr=clamp(u.hp/u.maxHp,0,1), bw=u.type==='ram'||u.type==='catapult'?32:26;
+    const by=u.y-h-10;
+    ctx.fillStyle='rgba(0,0,0,.55)'; ctx.fillRect(u.x-bw/2-1,by-1,bw+2,6);   // обводка
+    ctx.fillStyle='rgba(12,14,10,.85)'; ctx.fillRect(u.x-bw/2,by,bw,4);       // фон-«желобок»
+    ctx.fillStyle=fr>0.6?'#7de07d':fr>0.3?'#ffd35e':'#ff6b5e';
+    ctx.fillRect(u.x-bw/2,by,bw*fr,4);
+    ctx.strokeStyle='rgba(0,0,0,.45)'; ctx.lineWidth=1; ctx.strokeRect(u.x-bw/2,by,bw,4);
   }
   // индикатор ноши у крестьянина
   if(u.carry&&u.carry.amt){ ctx.fillStyle='#ffe9b0'; ctx.beginPath(); ctx.arc(u.x+10,u.y-h-2,3.5,0,Math.PI*2); ctx.fill(); }
