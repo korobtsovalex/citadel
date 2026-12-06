@@ -12,6 +12,16 @@ const harness=`
 let map=genMap(); G=makeGame(map);
 G.keep0=addBuilding(0,'keep',P0_BASE[0],P0_BASE[1]);
 G.keep1=addBuilding(1,'keep',P1_BASE[0],P1_BASE[1]);
+/* ДЕТЕРМИНИРОВАННОСТЬ: genMap() случайный, и в зоне тестов иногда вырастает
+   лес/скалы — тогда unstickUnit разводит юнитов по разным проходимым клеткам,
+   путь друг к другу не строится и «реальный бой» (тест 7) не случается.
+   Выравниваем широкую поляну под все сценарии (20,20 и 25..40) — как flat()
+   в cannoncheck. Фоновые системы, которые могут менять мир во время теста,
+   глушим: бот-мышление, прирост крестьян, событие «Налёт дракона». */
+for(let ty=12;ty<=45;ty++) for(let tx=12;tx<=45;tx++){ const i=ty*MAP+tx; G.map[i]=TERRAIN.GRASS; G.deposit[i]=0; }
+G.bot.timer=1e9;
+G.players[0].peasantTimer=1e9; G.players[1].peasantTimer=1e9;
+G.dragonTimer=1e9;
 let r=[];
 function clean(){
   // вычистить юнитов прошлых сценариев, иначе они попадают в «ближайший враг»
