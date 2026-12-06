@@ -107,6 +107,31 @@ function towerLoss(level){
 const tl0=towerLoss(0), tl1=towerLoss(1);
 r.push((tl0>0 && tl1>tl0 ?'PASS':'FAIL:tl0='+tl0+' tl1='+tl1+')')+'  6 tower shot +15% (tl0='+tl0+', tl1='+tl1+')');
 
+/* 7. Вместимость гарнизона = уровень башни: ур.1 — 1, ур.2 — 2, ур.3 — 3 */
+{ clearSite(24,24);
+  const t=addBuilding(0,'tower',24,24,null); t.built=true; t.up=0;
+  r.push((garrisonCap(t)===1?'PASS':'FAIL:cap='+garrisonCap(t))+'  7 level-1 tower holds 1 archer');
+  // пробуем посадить двоих — войдёт ровно один
+  const a1=addUnit(0,'archer',24,24,null), a2=addUnit(0,'archer',24,24,null);
+  const put=issueGarrison([a1,a2], t);
+  r.push((put && towerGarrison(t)===1?'PASS':'FAIL:put='+put+' g='+towerGarrison(t))+'  7b issueGarrison caps at 1');
+  applyFortUp(t);   // -> ур.2
+  r.push((garrisonCap(t)===2?'PASS':'FAIL:cap='+garrisonCap(t))+'  7c level-2 holds 2');
+  issueGarrison([a2], t);
+  r.push((towerGarrison(t)===2?'PASS':'FAIL:g='+towerGarrison(t))+'  7d second archer enters after upgrade');
+  applyFortUp(t);   // -> ур.3
+  r.push((garrisonCap(t)===3?'PASS':'FAIL:cap='+garrisonCap(t))+'  7e level-3 holds 3');
+  const a3=addUnit(0,'archer',24,24,null);
+  issueGarrison([a3], t);
+  r.push((towerGarrison(t)===3?'PASS':'FAIL:g='+towerGarrison(t))+'  7f third archer enters');
+  // стрельба умножается на гарнизон: 3 лучника -> 3 снаряда за залп
+  G.projs.length=0; t._cd=0;
+  const vic=addUnit(1,'spearman',27,24,null);
+  for(let i=0;i<30*3 && !G.projs.some(p=>p.owner===0);i++) simTick(1/30);
+  const volley=G.projs.filter(p=>p.owner===0&&p.type==='archer').length;
+  r.push((volley>=3?'PASS':'FAIL:volley='+volley)+'  7g level-3 volley fires 3 arrows');
+}
+
 console.log(r.join('\\n'));
 if(r.filter(x=>x.startsWith('FAIL')).length) process.exit(1);
 `;

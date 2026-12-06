@@ -416,7 +416,7 @@ function botThinkDefense(){
   // P0: башни без лучников — завести гарнизон из свободных лучников
   const towers=G.buildings.filter(b=>b.owner===1&&b.type==='tower'&&b.built);
   for(const t of towers){
-    if(towerGarrison(t)>=(BUILD.tower.garrisonMax||0)) continue;
+    if(towerGarrison(t)>=garrisonCap(t)) continue;   // вместимость = уровень усиления
     const free=botArmy().filter(u=>u.type==='archer'&&(u.order.kind==='idle'||u.order.kind==='stand'));
     if(free.length){ issueGarrison(free,t); }
   }

@@ -90,7 +90,7 @@ function buildBottombar(){
   const repSig=b0?[Math.ceil((b0.maxHp-b0.hp)/b0.maxHp*100)].concat(['w','s','i','f'].map(k=>{const c=repairCostOf(b0);return c[k]?((G.players[0].res[k]*100/c[k])|0):'-';})).join(','):'';
   // «Привлечь крестьянина»: появляется при >=10; доступность — еда/жильё
   const recrSig=b0&&b0.type==='keep'?(peasantCount(0)>=AUTO_PEASANT_CAP?1:0)+'_'+(canRecruitPeasant(0)?1:0):'';
-  const csig=allB?[b0.id,b0.type,b0.rot|0,b0.open?1:0,towerGarrison(b0),b0.hp<b0.maxHp?1:0,canT,upSig,repSig,recrSig,G.players[0].trainQ.filter(q=>q.src===b0.id).length].join('|'):'';
+  const csig=allB?[b0.id,b0.type,b0.rot|0,b0.open?1:0,towerGarrison(b0),garrisonCap(b0),b0.hp<b0.maxHp?1:0,canT,upSig,repSig,recrSig,G.players[0].trainQ.filter(q=>q.src===b0.id).length].join('|'):'';
   if(ctxEl.dataset.sig===csig){
     // только подкручиваем изменчивый текст «несут: N», не трогая сами кнопки
     if(b0&&BUILD[b0.type].dropFor){
@@ -124,7 +124,7 @@ function buildBottombar(){
     }
     // Башня: гарнизон из лучников (заводить ПКМ по башне, выводить кнопкой)
     if(b.type==='tower'){
-      const g=towerGarrison(b), max=BUILD[b.type].garrisonMax||0;
+      const g=towerGarrison(b), max=garrisonCap(b);   // вместимость = уровень башни
       addInfo(g?`<span style="color:#1d6e2c">Гарнизон: ${g}/${max}</span>`
                :`<span style="color:#a35c00">Гарнизон пуст — не стреляет</span>`);
     }

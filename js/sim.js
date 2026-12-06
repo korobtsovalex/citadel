@@ -426,8 +426,15 @@ function issueAttackUnits(units, target){
 function issueStand(units){ for(const u of units){ u.garrisonB=null; u.order={kind:'stand'}; u.target=null; u.path=null; u.needsPath=true; } }
 /* --- гарнизон башни: лучник заходит внутрь (становится невидимым), башня стреляет --- */
 function towerGarrison(b){ let n=0; for(const u of G.units) if(u.garrisonB===b.id) n++; return n; }
+/* Вместимость гарнизона башни = её уровень усиления: ур.1 — 1 лучник,
+   ур.2 — 2, ур.3 — 3 (см. усиление башен). Прочие здания — как в BUILD.
+   Раньше «в лоб» читать BUILD[..].garrisonMax нельзя: оно не учитывало уровень. */
+function garrisonCap(b){
+  if(b && b.type==='tower') return (b.up||0)+1;
+  return b ? (BUILD[b.type].garrisonMax||0) : 0;
+}
 function issueGarrison(archers, b){
-  const max=BUILD[b.type].garrisonMax||0; let put=0;
+  const max=garrisonCap(b); let put=0;
   for(const u of archers){
     if(u.type!=='archer'||u.owner!==b.owner||u.garrisonB) continue;
     if(towerGarrison(b)>=max) break;
@@ -1352,7 +1359,7 @@ function combatTick(u, dt, famine){
   // лучник в башне: стоит в невидимом гарнизоне, стреляет через buildingTick башни
   if(o.kind==='garrison'){
     const b=G.buildingsById[o.bid];
-    if(!b||b.type!=='tower'||b.owner!==u.owner||towerGarrison(b)>(BUILD[b.type].garrisonMax||0)){ u.garrisonB=null; u.order={kind:'idle'}; u.path=null; u.needsPath=true; return; }
+    if(!b||b.type!=='tower'||b.owner!==u.owner||towerGarrison(b)>garrisonCap(b)){ u.garrisonB=null; u.order={kind:'idle'}; u.path=null; u.needsPath=true; return; }
     u.anim='idle'; return;
   }
 
