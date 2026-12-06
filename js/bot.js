@@ -116,7 +116,9 @@ function botSiegeTick(dt){
     if(G.bot.state!=='defense' && G.time>=SIEGE_FIRST && botHasBuilt('siege') && army>=need+SIEGE_EXTRA){
       s.phase='rally'; s.timer=SIEGE_RALLY_S; s.warned=false; s.wave++;
       s.rally=botRallyPoint();
-      for(const u of botArmy()) issueHold(u,s.rally);
+      // лучников в башнях не срываем: иначе уйдёт приказ 'garrison', а garrisonB
+      // останется — невидимый юнит зашагает по карте
+      for(const u of botArmy()) if(!u.garrisonB) issueHold(u,s.rally);
       banner('ОСАДА: противник выставляет лагерь у ваших стен','#ffb27a',5);
       if(Game&&Game.sound) Game.sound.horn();
     }

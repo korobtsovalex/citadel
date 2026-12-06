@@ -1,54 +1,73 @@
-/* Headless-прогон симуляции: проверяет фазу ОСАДЫ и массовое расталкивание.
-   node tools/siege_smoke.js */
+/* Headless-прогон: фазы ОСАДЫ (полный цикл волн с обороной) и расталкивание
+   с массой.  node tools/siegecheck.js */
 'use strict';
 const vm=require('vm'), fs=require('fs'), path=require('path');
-const ctx={ console, Math, Date, window:{}, performance:{now:()=>Date.now()} };
-ctx.Game={ assets:{}, sound:null, wallRot:0, difficulty:'normal', mapSize:'medium', sel:[] };
-vm.createContext(ctx);
-for(const f of ['core.js','sim.js','bot.js'])
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','js',f),'utf8'), ctx, {filename:f});
-
-vm.runInContext(`
-  setMapSize('medium');
-  G=makeGame(genMap());
-  G.keep0=addBuilding(0,'keep',P0_BASE[0],P0_BASE[1]);
-  G.keep1=addBuilding(1,'keep',P1_BASE[0],P1_BASE[1]);
-  // игрок-манекен: неприступный домен, чтобы дожить до волн
-  G.keep0.hp=G.keep0.maxHp=200000;
-  for(let i=0;i<5;i++){assignWorker(addUnit(0,'peasant',P0_BASE[0]+3+i*0.2,P0_BASE[1]+3+i*0.2,G.keep0));}
-  for(let i=0;i<5;i++){assignWorker(addUnit(1,'peasant',P1_BASE[0]-1-i*0.2,P1_BASE[1]-1-i*0.2,G.keep1));}
-  // боту — деньги и готовый Осадный лагерь (волна не должна ждать экономики)
-  addBuilding(1,'siege',P1_BASE[0]-4,P1_BASE[1]-4);
-  placeRuins(); placeBanditCamp(); botApplyDifficulty('normal'); computeFog(0); computeFog(1);
-  G.players[1].res={w:9999,s:9999,i:9999,f:9999};
-`, ctx);
-
-const g=vm.runInContext('G',ctx);
-/* --- сценарий A: «слипаемость» — толпа в одну точку, общий приказ --- */
-vm.runInContext(`
-  var BLOB=[]; for(let i=0;i<24;i++) BLOB.push(addUnit(1,'spearman',P1_BASE[0]-2,P1_BASE[1]-2,null));
-  BLOB.push(addUnit(1,'swordsman',P1_BASE[0]-2,P1_BASE[1]-2,null));
-  BLOB.push(addUnit(1,'swordsman',P1_BASE[0]-2,P1_BASE[1]-2,null));
-  BLOB.push(addUnit(1,'ram',P1_BASE[0]-2,P1_BASE[1]-2,null));
-  issueMove(BLOB, P1_BASE[0]-8, P1_BASE[1]-8, false);
-`, ctx);
-const minD=()=>{ const u=vm.runInContext('BLOB',ctx); let m=1e9;
-  for(let i=0;i<u.length;i++) for(let j=i+1;j<u.length;j++) m=Math.min(m,Math.hypot(u[i].x-u[j].x,u[i].y-u[j].y)); return m; };
-const overlapping=()=>{ const u=vm.runInContext('BLOB',ctx); let n=0;
-  for(let i=0;i<u.length;i++) for(let j=i+1;j<u.length;j++) if(Math.hypot(u[i].x-u[j].x,u[i].y-u[j].y)<4) n++; return n; };
-
-let lastPhase=g.siege.phase, lastBanner=null, phases=new Set();
-const MIN=10, TICKS=30;
-for(let s=0; s<MIN*60*TICKS && !g.over; s++){
-  ctx.simTick(1/TICKS);
-  if(g.siege.phase!==lastPhase){ lastPhase=g.siege.phase; phases.add(g.siege.phase);
-    console.log(`[${(s/TICKS).toFixed(0)}s] осада: ${g.siege.phase} (волна ${g.siege.wave}, армия бота ${vm.runInContext('botArmy().length',ctx)})`); }
-  if(g.banner && g.banner!==lastBanner){ lastBanner=g.banner;
-    console.log(`[${(s/TICKS).toFixed(0)}s] БАННЕР: ${g.banner.text}`); }
-  if(s % (60*TICKS)===0 && s>0){
-    console.log(`   мин ${(s/(60*TICKS))|0}: армияP1=${vm.runInContext('botArmy().length',ctx)} blob minDist=${minD().toFixed(1)}px пересечений(<4px)=${overlapping()}`);
-  }
+function freshCtx(){
+  const c={ console, Math, Date, window:{}, performance:{now:()=>Date.now()} };
+  c.Game={ assets:{}, sound:null, wallRot:0, difficulty:'normal', mapSize:'medium', sel:[] };
+  vm.createContext(c);
+  for(const f of ['core.js','sim.js','bot.js'])
+    vm.runInContext(fs.readFileSync(path.join(__dirname,'..','js',f),'utf8'), c, {filename:f});
+  return c;
 }
-console.log('Итог: time=', g.time.toFixed(0), 'over=', g.over,
-  'фаз:', [...phases].join(','), 'волн:', g.siege.wave,
-  'blob minDist=', minD().toFixed(1), 'пересечений=', overlapping());
+function boot(c){
+  vm.runInContext(`
+    setMapSize('medium');
+    G=makeGame(genMap());
+    G.keep0=addBuilding(0,'keep',P0_BASE[0],P0_BASE[1]);
+    G.keep1=addBuilding(1,'keep',P1_BASE[0],P1_BASE[1]);
+    for(let i=0;i<5;i++){assignWorker(addUnit(0,'peasant',P0_BASE[0]+3+i*0.2,P0_BASE[1]+3+i*0.2,G.keep0));}
+    for(let i=0;i<5;i++){assignWorker(addUnit(1,'peasant',P1_BASE[0]-1-i*0.2,P1_BASE[1]-1-i*0.2,G.keep1));}
+    placeRuins(); placeBanditCamp(); botApplyDifficulty('normal'); computeFog(0); computeFog(1);
+  `, c);
+  return vm.runInContext('G',c);
+}
+
+/* ===== Сценарий A: полный цикл ОСАДЫ — волна, оборона, отбой, вторая волна ===== */
+{
+  const c=freshCtx(); const g=boot(c);
+  vm.runInContext(`
+    // оборона игрока: крепкий (но не бессмертный) домен, чтобы пережить волну
+    addBuilding(1,'siege',P1_BASE[0]-4,P1_BASE[1]-4);   // боту не ждать постройки лагеря
+    G.players[1].res={w:800,s:800,i:400,f:900};          // КОНЕЧные деньги: волны не бесконечны
+    G.dragonTimer=99999;                                  // дракон мешает логу
+    for(let i=0;i<14;i++) addUnit(0,'swordsman',P0_BASE[0]+5+(i%5),5+((i/5)|0),G.keep0);
+    for(let i=0;i<6;i++)  addUnit(0,'archer',P0_BASE[0]+5+(i%3),8,G.keep0);
+  `, c);
+  let lastPhase=g.siege.phase, banners=[], events=[];
+  const MIN=16, TICKS=30;
+  for(let s=0; s<MIN*60*TICKS && !g.over; s++){
+    c.simTick(1/TICKS);
+    if(g.siege.phase!==lastPhase){
+      const a=vm.runInContext('botArmy().length',c);
+      events.push(`${(s/TICKS)|0}s:${g.siege.phase}(w${g.siege.wave},a${a})`);
+      lastPhase=g.siege.phase;
+    }
+    if(g.banner && !banners.includes(g.banner.text)){ banners.push(g.banner.text);
+      console.log(`  [${(s/TICKS)|0}s] баннер: ${g.banner.text}`); }
+  }
+  console.log('A) фазы:', events.join(' -> '));
+  console.log('A) итог: t=',g.time.toFixed(0),'over=',g.over,'волн=',g.siege.wave);
+}
+
+/* ===== Сценарий B: расталкивание с массой ===== */
+{
+  const c=freshCtx(); const g=boot(c);
+  vm.runInContext(`
+    var BLOB=[];
+    for(let i=0;i<20;i++) BLOB.push(addUnit(1,'spearman',P1_BASE[0]-2,P1_BASE[1]-2,null));
+    BLOB.push(addUnit(1,'swordsman',P1_BASE[0]-2,P1_BASE[1]-2,null));
+    BLOB.push(addUnit(1,'swordsman',P1_BASE[0]-2,P1_BASE[1]-2,null));
+    BLOB.push(addUnit(1,'ram',P1_BASE[0]-2,P1_BASE[1]-2,null));
+    issueMove(BLOB, P1_BASE[0]-10, P1_BASE[1]-10, false);
+  `, c);
+  const stat=()=>vm.runInContext(`(()=>{const u=BLOB;let m=1e9,ov=0;
+    for(let i=0;i<u.length;i++)for(let j=i+1;j<u.length;j++){const d=Math.hypot(u[i].x-u[j].x,u[i].y-u[j].y);
+      if(d<m)m=d; if(d<4)ov++;} return {m,ov};})()`,c);
+  for(let s=0;s<60*30;s++) c.simTick(1/30);   // 2 минуты марша
+  const st=stat();
+  const ram=vm.runInContext(`BLOB.find(u=>u.type==='ram')`,c);
+  const sp=vm.runInContext(`BLOB.find(u=>u.type==='spearman')`,c);
+  console.log(`B) minDist=${st.m.toFixed(1)}px (норма >=~10), пересечений(<4px)=${st.ov}, `+
+    `таран жив/движется=${ram.hp>0}, копейщик жив=${sp.hp>0}`);
+}
