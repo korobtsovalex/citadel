@@ -362,6 +362,14 @@ function drawBuilding(ctx,b,vis){
     ctx.fillStyle=fr>0.5?'#7de07d':fr>0.25?'#ffd35e':'#ff6b5e';
     ctx.fillRect(baseX-w*0.32, baseY-w*(b.type==='keep'?0.86:0.5)-14, w*0.64*fr, 5);
   }
+  // уровни усиления башни/канонирки: точки над зданием (не при полном HP — там бар)
+  if(b.up>0 && (b.type==='tower'||b.type==='cannon')){
+    const topY=baseY-w*(0.5)-14-(b.hp<b.maxHp?8:0);
+    for(let i=0;i<b.up;i++){
+      ctx.fillStyle='#ffd77a'; ctx.strokeStyle='rgba(0,0,0,.6)'; ctx.lineWidth=1;
+      ctx.beginPath(); ctx.arc(baseX-(b.up-1)*4+i*8, topY, 2.6, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+    }
+  }
   if(Game.sel.includes(b.id)){
     ctx.strokeStyle='#7affc0'; ctx.lineWidth=2;
     footprintPath(ctx,b.tx,b.ty,b.fp);

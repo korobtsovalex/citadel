@@ -173,6 +173,19 @@ function buildBottombar(){
         btnsEl.appendChild(btn);
       }
     }
+    // Усиление башни/канонирки (пер-building): дальность +10% и мощь +15% за
+    // уровень, до 3. Цена следующего — на 60% выше предыдущего.
+    if(b.built && FORT_UP[b.type]){
+      const fu=fortUpInfo(b);
+      const fb=document.createElement('button');
+      fb.className='cBtn'+((fu.ok&&!fu.maxed)?'':' disabled');
+      const cur=`Ур.${(b.up||0)+1}`;
+      fb.innerHTML = fu.maxed ? `Усиление<span class="cost">${cur} · макс</span>`
+                              : `Усилить<span class="cost">${costText(fu.cost)} · ур.${fu.lv+2}</span>`;
+      fb.title=`Ур.${(b.up||0)+1}: дальность ×${(1+0.1*(b.up||0)).toFixed(1)}, мощь ×${(1+0.15*(b.up||0)).toFixed(2)}. +10%/+15% за уровень, до 3.`;
+      if(!fu.maxed) fb.onclick=()=>{ if(applyFortUp(b)&&Game.sound)Game.sound.click(); refreshUI(); };
+      btnsEl.appendChild(fb);
+    }
     // починка (у ЛЮБОГО здания): все свои крестьяне идут чинить, после — возвращаются
     // к своей работе. Ремонт платный: тратятся те же ресурсы, что ушли на постройку
     // (списываются пропорционально восстановленному HP).

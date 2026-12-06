@@ -46,6 +46,7 @@ jobs:
           node tools/botrepaircheck.js
           node tools/dropdoorcheck.js
           node tools/features4check.js
+          node tools/fortupcheck.js
           node tools/priocheck.js
           node tools/retaliatecheck.js
           node tools/rivercheck.js

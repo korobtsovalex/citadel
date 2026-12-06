@@ -264,7 +264,7 @@ function addBuilding(pid, type, tx, ty){
   // «Каменная кладка»: стены и башни строятся с +30% maxHp за уровень
   const hpMul=(pid<2 && (type==='wall'||type==='tower'||type==='cannon')) ? 1+0.3*(G.up[pid].masonry||0) : 1;
   const b={id:G.nextId++, type, owner:pid, tx, ty, fp:def.fp, hp:def.hp*hpMul, maxHp:def.hp*hpMul,
-    built:type==='keep', buildLeft:type==='keep'?0:def.time, lastHit:-99, _cd:0,
+    built:type==='keep', buildLeft:type==='keep'?0:def.time, lastHit:-99, _cd:0, up:0,   // up — уровень усиления башни/канонирки (см. FORT_UP)
     rot:def.img2 ? (G.players[pid].isBot ? (Math.random()<.5?1:0) : ((typeof Game!=='undefined'&&Game.wallRot)|0)) : 0};   // ориентация стены/ворот
   G.buildings.push(b); G.buildingsById[b.id]=b;
   if(G) G.pathVer=(G.pathVer||0)+1;   // все проложенные пути устарели — новое здание могло встать поперёк
@@ -577,7 +577,7 @@ function applyHit(attType, owner, def, isRanged, from){
   // матрица целей: дракон В ВОЗДУХЕ — по нему бьёт только дальний бой и осадные
   if(def.flying){ const adef=UNIT[attType]; if(!adef||!(adef.range>0)) return; }
   // ветеранский бонус урона (+10% за ранг) — за самим атакующим юнитом
-  const dmg=Math.max(1,Math.round(computeDamage(attType, def)*bladeMul(attType,owner)*vetMul(from)));
+  const dmg=Math.max(1,Math.round(computeDamage(attType, def)*bladeMul(attType,owner)*vetMul(from)*fortPowerMul(from)));
   def.hp-=dmg;
   if(isBuilding(def)) def.lastHit=G.time;
   const c=entCenter(def); floaty(c.x,c.y-22,'-'+dmg, isRanged?'#ffd77a':'#ff6b5e');
@@ -1071,6 +1071,36 @@ function upgradeInfo(pid,key){
   if(!def||lv>=def.max) return {ok:false,lv,maxed:true,cost:null};
   return {ok:canAfford(pid,def.cost(lv)), lv, maxed:false, cost:def.cost(lv)};
 }
+/* ================= УКРЕПЛЕНИЕ БАШЕН (пер-building) =================
+   Башню и Канонирскую башню можно улучшать на месте до 3 уровня (не через
+   Кузницу — каждое строение качается отдельно). За каждый уровень:
+   дальность выстрела +10%, мощь +15%. Цена следующего уровня на 60% выше
+   предыдущего: cost(lv)=base·1.6^lv. Улучшение не чинит HP — только боёвка. */
+const FORT_UP = {
+  tower:  {name:'Башня',        base:{s:60,i:40},  max:3},
+  cannon: {name:'Канонирская башня', base:{s:100,i:80}, max:3},
+};
+function fortUpCost(type, lv){          // lv 0..max-1 → цена перехода на lv+1
+  const d=FORT_UP[type]; if(!d) return null;
+  const m=Math.pow(1.6, lv);
+  const c={}; for(const k in d.base) c[k]=Math.round(d.base[k]*m);
+  return c;
+}
+function fortUpInfo(b){
+  const d=b&&FORT_UP[b.type]; if(!d) return {ok:false, maxed:true};
+  const lv=b.up||0; if(lv>=d.max) return {ok:false, lv, maxed:true, cost:null};
+  const cost=fortUpCost(b.type, lv);
+  return {ok:canAfford(b.owner,cost), lv, maxed:false, cost};
+}
+function applyFortUp(b){
+  if(!b||!FORT_UP[b.type]) return false;
+  const inf=fortUpInfo(b); if(!inf.ok) return false;
+  payCost(b.owner, inf.cost); b.up=inf.lv+1;
+  return true;
+}
+const fortRangeMul = b => 1+0.1*((b&&b.up)||0);
+const fortPowerMul = from => (from&&from.fp!==undefined&&(from.type==='tower'||from.type==='cannon')) ? 1+0.15*(from.up||0) : 1;
+
 function applyUpgrade(pid,key){
   const inf=upgradeInfo(pid,key);
   if(!inf.ok||inf.maxed) return false;
@@ -1470,7 +1500,7 @@ function projTick(p, dt){
       for(const e of G.units.slice()){
         if(e===tgt||e.owner===p.owner||e.hp<=0||e.garrisonB) continue;
         if(Math.hypot(e.x-tx,e.y-ty)<=1.5*TILEPX){
-          const sd=Math.max(1,UNIT.cannon.splash-armorOf(e));
+          const sd=Math.max(1,Math.round((UNIT.cannon.splash-armorOf(e))*fortPowerMul(p.src)));
           e.hp-=sd; floaty(e.x,e.y-24,'-'+sd,'#ff9a4a');
           if(e.hp<=0) destroyEntity(e,p.owner);
         }
@@ -1517,7 +1547,7 @@ function buildingTick(b, dt){
   if(b.type==='cannon'){
     b._cd-=dt;
     const c=buildingCenter(b);
-    const RMIN=1.5*TILEPX, RMAX=7*TILEPX;
+    const RMIN=1.5*TILEPX, RMAX=7*fortRangeMul(b)*TILEPX;   // дальность +10% за уровень
     if(b._cd<=0){
       let best=null,bd=1e18;
       for(const e of G.units){
