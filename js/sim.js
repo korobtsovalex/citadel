@@ -189,10 +189,13 @@ const TILEPX = TW/2;         // ~32 px на тайл по оси
 function isBuilding(e){ return e && e.fp!==undefined; }
 function buildingCenter(b){ const t=tileToPx(b.tx+(b.fp-1)/2, b.ty+(b.fp-1)/2); return {x:t.x, y:t.y+TH/2}; }
 // «дверь разгрузки» донжона — ТЫЛЬНАЯ сторона (от противника к своему углу),
-// за блокирующим кольцом: крестьяне обходят замок и сдают ресурсы с другой стороны
+// за блокирующим кольцом: крестьяне обходят замок и сдают ресурсы с другой стороны.
+// ВАЖНО: точка лежит ВНЕ кольца (+1 тайл во все стороны, см. addBuilding) —
+// иначе цель внутри блокировки, путь к ней не строится и крестьянин разгружается
+// где стоит (с фронта). P0: кольцо tx-1..tx+fp -> дверь tx-2; P1 — зеркально.
 function keepDropDoor(k, pid){
-  const dir=(pid===0)?-1:1;   // P0 в левом верхнем углу -> тыл (-1,-1); P1 зеркально
-  return {tx:k.tx+dir, ty:k.ty+dir};
+  const d=(pid===0)?-2:k.fp+1;
+  return {tx:k.tx+d, ty:k.ty+d};
 }
 function entCenter(e){ return isBuilding(e)?buildingCenter(e):{x:e.x, y:e.y}; }
 function armorOf(e){ return isBuilding(e) ? (BUILD[e.type].armor||0) : UNIT[e.type].armor; }
@@ -1149,11 +1152,18 @@ function peasantTick(u, dt, famine){
     // у донжона «дверь» — тыльная сторона (от карты к своему углу): крестьяне
     // обходят замок и выгружают ресурсы с другой от противника стороны
     let okArrive;
-    if(s.type==='keep'){ const dd=keepDropDoor(s,u.owner), dp=tileToPx(dd.tx,dd.ty);
-      // путь до тыльной «двери» закончен (пустой путь НЕ дальше ~4 тайлов — иначе
-      // это маршрут не найден, например дверь отрезана стеной) или пришли вплотную
-      okArrive=Math.hypot(u.x-dp.x,u.y-dp.y)<TILEPX*1.2 ||
-               ((!u.path||!u.path.length)&&d<TILEPX*4.2); }
+    if(s.type==='keep'){
+      // дверь тыльная; «пришли» = вплотную к двери ИЛИ путь реально сплетён и
+      // закончился рядом (needsPath=false && путь пуст). Первая доставка ещё до
+      // первого ensurePath (path=null, needsPath=true) НЕ считается приходом —
+      // иначе крестьянин выгружается с фронта, не обходя замок;
+      okArrive=false;
+      if(!u.needsPath){
+        const dd=keepDropDoor(s,u.owner), dp=tileToPx(dd.tx,dd.ty);
+        okArrive=Math.hypot(u.x-dp.x,u.y-dp.y)<TILEPX*1.6 ||
+                 ((!u.path||!u.path.length)&&d<TILEPX*4.2);
+      }
+    }
     else okArrive=d<TILEPX*1.6||((!u.path||!u.path.length)&&d<TILEPX*3.6);
     if(okArrive){
       addResource(u.owner,u.carry.res,u.carry.amt); floaty(c.x,c.y-18,'+'+Math.round(u.carry.amt),'#b6ff9b');
