@@ -234,6 +234,40 @@ function keepDropDoor(k, pid){
 }
 function entCenter(e){ return isBuilding(e)?buildingCenter(e):{x:e.x, y:e.y}; }
 function armorOf(e){ return isBuilding(e) ? (BUILD[e.type].armor||0) : UNIT[e.type].armor; }
+/* ---------- ЛАНДШАФТ (ТЗ-5) ----------
+   Лес и скалы непроходимы, но их КРАЙ — реальная тактическая позиция:
+   • укрываешься впритык к лесу — стрелковый урон по тебе меньше на 25%;
+   • стоишь плечом к скале/жиле — «возвышенность», обзор +2 тайла.
+   Симметрично: правило честное и для игрока, и для бота. */
+const FOREST_COVER=0.25, HIGH_GROUND_VIS=2;
+function terrainAtTile(x,y){ return (x<0||y<0||x>=MAP||y>=MAP) ? -1 : G.map[y*MAP+x]; }
+function adjacentTo(u, kind){ const t=uTile(u), cx=Math.round(t.x), cy=Math.round(t.y);
+  return terrainAtTile(cx+1,cy)===kind||terrainAtTile(cx-1,cy)===kind||
+         terrainAtTile(cx,cy+1)===kind||terrainAtTile(cx,cy-1)===kind; }
+function nearForest(u){ return adjacentTo(u,TERRAIN.FOREST); }
+// возвышенность — соседство со скалой ИЛИ железной жилой (обе каменные гряды)
+function onHighGround(u){ const t=uTile(u), cx=Math.round(t.x), cy=Math.round(t.y);
+  const k=terrainAtTile(cx+1,cy), k2=terrainAtTile(cx-1,cy), k3=terrainAtTile(cx,cy+1), k4=terrainAtTile(cx,cy-1);
+  return k===TERRAIN.ROCK||k2===TERRAIN.ROCK||k3===TERRAIN.ROCK||k4===TERRAIN.ROCK||
+         k===TERRAIN.IRON||k2===TERRAIN.IRON||k3===TERRAIN.IRON||k4===TERRAIN.IRON; }
+
+/* ---------- ПОГОДА (ТЗ-12) ----------
+   Ясно / дождь / туман, меняются случайно раз в ~минуту. Эффекты глобальные
+   и одинаковые для обеих сторон (честно): дождь режет дальность стрелков и
+   скорость, туман — обзор. Зонтик/крыша не помогают — это поле боя. */
+function weatherVision(){ return (G.weather && G.weather.kind==='fog') ? 0.5 : 1; }
+function weatherSpeed(){ return (G.weather && G.weather.kind==='rain') ? 0.85 : 1; }
+function weatherRangeMul(){ return (G.weather && G.weather.kind==='rain') ? 0.8 : 1; }
+function weatherTick(dt){
+  const w=G.weather; if(!w) return;
+  w.timer-=dt;
+  if(w.timer<=0){
+    const kinds=['clear','clear','clear','rain','fog'];   // чаще ясно, чтобы непогода была событием
+    w.kind=kinds[rnd(0,kinds.length-1)|0]; w.timer=rnd(45,95);
+    if(w.kind==='rain') banner('Дождь: стрелки бьют ближе, всё вязнет в грязи','#8fb7d6',3.5);
+    else if(w.kind==='fog') banner('Туман: обзор резко хуже у обеих сторон','#c9cfd6',3.5);
+  }
+}
 function b0(pid){ return pid===0 ? G.keep0 : G.keep1; }
 function storageCap(pid){ let cap=BASE_CAP; for(const b of G.buildings) if(b.owner===pid&&b.built&&BUILD[b.type].store) cap+=BUILD[b.type].store; return cap; }
 function addResource(pid,res,amt){ const p=G.players[pid]; const m=p.gatherMult||1; p.res[res]=Math.min(storageCap(pid), p.res[res]+amt*m); }
@@ -280,6 +314,8 @@ function makeGame(map){
     // история матча для графика финального экрана: сэмпл раз в HIST_DT сек
     // {t, e0/e1 — суммарные ресурсы, a0/a1 — армии}. Пустой до первого сэмпла.
     hist:[], histNext:0,
+    // погода поля: kind 'clear'|'rain'|'fog', timer — до следующей смены
+    weather:{kind:'clear', timer:rnd(40,80)},
   };
 }
 function addBuilding(pid, type, tx, ty){
@@ -632,7 +668,9 @@ function applyHit(attType, owner, def, isRanged, from){
   // матрица целей: дракон В ВОЗДУХЕ — по нему бьёт только дальний бой и осадные
   if(def.flying){ const adef=UNIT[attType]; if(!adef||!(adef.range>0)) return; }
   // ветеранский бонус урона (+10% за ранг) — за самим атакующим юнитом
-  const dmg=Math.max(1,Math.round(computeDamage(attType, def)*bladeMul(attType,owner)*vetMul(from)*fortPowerMul(from)));
+  let dmg=Math.max(1,Math.round(computeDamage(attType, def)*bladeMul(attType,owner)*vetMul(from)*fortPowerMul(from)));
+  // ЛАНДШАФТ: укрытие впритык к лесу режет ДАЛЬНИЙ урон (в упор не спрячешься)
+  if(!isBuilding(def) && isRanged && nearForest(def)) dmg=Math.max(1,Math.round(dmg*(1-FOREST_COVER)));
   def.hp-=dmg;
   if(isBuilding(def)) def.lastHit=G.time;
   const c=entCenter(def); floaty(c.x,c.y-22,'-'+dmg, isRanged?'#ffd77a':'#ff6b5e');
@@ -1190,7 +1228,7 @@ function applyUpgrade(pid,key){
   return true;
 }
 function peasantTick(u, dt, famine){
-  const speed=UNIT.peasant.speed*(famine?0.7:1);
+  const speed=UNIT.peasant.speed*(famine?0.7:1)*weatherSpeed();
   const o=u.order;
   // ------- работа на здании с рабочими слотами (ферма) -------
   if(o.kind==='work'){
@@ -1415,12 +1453,13 @@ function inRangeAttack(u, tgt){
   }
   const c=entCenter(tgt);
   const d=Math.hypot(u.x-c.x,u.y-c.y);
-  const rad = def.range>0 ? def.range*TILEPX : TILEPX*0.9;
+  // дождь укорачивает дальний бой (мокрая тетива/видимость); в упор не влияет
+  const rad = def.range>0 ? def.range*TILEPX*weatherRangeMul() : TILEPX*0.9;
   return {d, ok:d<=rad+6};
 }
 function combatTick(u, dt, famine){
   const def=UNIT[u.type];
-  const speed=def.speed*(famine?0.7:1);
+  const speed=def.speed*(famine?0.7:1)*weatherSpeed();
   let o=u.order;
 
   // лучник в башне: стоит в невидимом гарнизоне, стреляет через buildingTick башни
@@ -1661,10 +1700,11 @@ function revealCircle(fog,cx,cy,r){
 }
 function computeFog(pid){
   const p=G.players[pid]; p.fogVisible.fill(0);
-  // ночью обзор режет обеим сторонам одинаково (0.6×) — честный туман
-  const n=1-0.4*nightFactor();
+  // ночью обзор режет обеим сторонам одинаково (0.6×) — честный туман;
+  // ПОГОДА: туман поля режет ещё сильнее (×0.5); со скалы/жилы — обзор +2 тайла
+  const n=(1-0.4*nightFactor())*weatherVision();
   for(const b of G.buildings) if(b.owner===pid){ const def=BUILD[b.type]; const t=tileToPx(b.tx+(b.fp-1)/2,b.ty+(b.fp-1)/2); revealCircleOn(p.fogVisible, pxToTile(t.x,t.y).x, pxToTile(t.x,t.y).y, (def.vision||5)*n); }
-  for(const u of G.units) if(u.owner===pid){ const t=uTile(u); revealCircleOn(p.fogVisible,t.x,t.y,(UNIT[u.type].sight||6)*n); }
+  for(const u of G.units) if(u.owner===pid){ const t=uTile(u); const bonus=u.flying?0:(onHighGround(u)?HIGH_GROUND_VIS:0); revealCircleOn(p.fogVisible,t.x,t.y,((UNIT[u.type].sight||6)+bonus)*n); }
   for(let i=0;i<p.fogExplored.length;i++) if(p.fogVisible[i]) p.fogExplored[i]=1;
 }
 function revealCircleOn(fog,cx,cy,r){
@@ -1788,6 +1828,7 @@ function simTick(dt){
   for(const p of G.puffs){ p.t+=dt; p.y+=p.vy*dt; p.r+=14*dt; }
   G.puffs=G.puffs.filter(p=>p.t<1.2);
   computeFog(0); computeFog(1);
+  weatherTick(dt);
   updateBot(dt);
   // сэмпл истории матча (график финального экрана) — раз в 10 секунд
   if(G.time>=G.histNext){

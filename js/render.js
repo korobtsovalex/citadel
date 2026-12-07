@@ -257,6 +257,7 @@ function render(){
 
   // экранный слой: рамка выделения
   ctx.setTransform(1,0,0,1,0,0);
+  drawWeather(ctx, cv);   // погода поля: дождь/туман — экранная вуаль под интерфейсом
   if(Game.drag){
     const d=Game.drag;
     ctx.strokeStyle='rgba(120,255,150,.95)'; ctx.lineWidth=1.5;
@@ -307,6 +308,37 @@ function footprintPath(ctx,tx,ty,fp){
 }
 // нижний (передний) угол ромба фундаментa: точка опоры спрайта и ключ сортировки
 function buildingBase(b){ return tileToPx(b.tx+b.fp, b.ty+b.fp).y; }
+/* Погода (ТЗ-12) — экранный слой поверх мира, под интерфейс. Дождь: косые
+   штрихи, «падают» по G.time (на паузе замирают — честно). Туман: молочная
+   вуаль с медленными сгустками. Без аллокаций на кадр. */
+function drawWeather(ctx, cv){
+  const w=G && G.weather; if(!w || w.kind==='clear') return;
+  const W=cv.width, H=cv.height;
+  if(w.kind==='fog'){
+    ctx.fillStyle='rgba(214,220,226,0.34)'; ctx.fillRect(0,0,W,H);
+    // пара «сгустков», ползущих по экрану
+    for(let k=0;k<3;k++){
+      const t=G.time*0.03+k*1.7;
+      const x=(Math.sin(t)*0.5+0.5)*W, y=(Math.cos(t*0.7+k)*0.5+0.5)*H;
+      const g=ctx.createRadialGradient(x,y,0,x,y,W*0.28);
+      g.addColorStop(0,'rgba(230,234,240,0.20)'); g.addColorStop(1,'rgba(230,234,240,0)');
+      ctx.fillStyle=g; ctx.fillRect(x-W*0.28,y-W*0.28,W*0.56,W*0.56);
+    }
+    return;
+  }
+  if(w.kind==='rain'){
+    ctx.strokeStyle='rgba(150,180,210,0.5)'; ctx.lineWidth=1.4;
+    ctx.beginPath();
+    const fall=(G.time*620)%46, drift=fall*0.35;
+    for(let y=-46+fall; y<H; y+=46){
+      for(let x=((y*97)%64)+drift%64-64; x<W+40; x+=64){
+        ctx.moveTo(x,y); ctx.lineTo(x-11,y+22);
+      }
+    }
+    ctx.stroke();
+    ctx.fillStyle='rgba(30,44,60,0.10)'; ctx.fillRect(0,0,W,H);   // лёгкое похолодание кадра
+  }
+}
 function drawBuildingSprite(ctx,type,tx,ty,tint){
   const def=BUILD[type];
   const img=imgOf((Game.wallRot&&def.img2) ? def.img2 : def.img);   // поворот стены на 90°

@@ -53,6 +53,7 @@ jobs:
           node tools/campcheck.js
           node tools/graphcheck.js
           node tools/missioncheck.js
+          node tools/terrainweathercheck.js
           node tools/priocheck.js
           node tools/retaliatecheck.js
           node tools/rivercheck.js
