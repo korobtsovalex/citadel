@@ -269,6 +269,44 @@ function recordResults(win, s){
   Records.save();
   return out;
 }
+/* График матча (финальный экран): сверху — суммарные ресурсы (сплошные),
+   снизу — размер армий (пунктир). Цвета совпадают с легендой в style.css. */
+function drawEndGraph(){
+  const cv=document.getElementById('endGraph'), lg=document.getElementById('endGraphLegend');
+  const h=G.hist||[];
+  if(h.length<2){ cv.hidden=true; lg.hidden=true; return; }
+  cv.hidden=false; lg.hidden=false;
+  const x=cv.getContext('2d');
+  const W=cv.width, H=cv.height, padL=8, padR=8, padT=6, gap=14;
+  const hE=H*0.52-gap, hA=H*0.48-padT-gap;   // полосы: экономика / армии
+  const yE=padT, yA=padT+hE+gap;
+  x.clearRect(0,0,W,H);
+  const t0=h[0].t, t1=Math.max(h[h.length-1].t,1), tspan=Math.max(t1-t0,1);
+  const px=i=>padL+(h[i].t-t0)/tspan*(W-padL-padR);
+  const line=(vals,maxV,y0,hh,color,dash)=>{
+    if(maxV<=0) return;
+    x.strokeStyle=color; x.lineWidth=2; x.setLineDash(dash||[]);
+    x.beginPath();
+    for(let i=0;i<h.length;i++){ const yy=y0+hh-(vals[i]/maxV)*hh; i?x.lineTo(px(i),yy):x.moveTo(px(i),yy); }
+    x.stroke(); x.setLineDash([]);
+  };
+  const maxE=Math.max(1,...h.map(p=>Math.max(p.e0,p.e1)));
+  const maxA=Math.max(1,...h.map(p=>Math.max(p.a0,p.a1)));
+  // сетка: середина каждой полосы + вертикали раз в минуту
+  x.strokeStyle='rgba(255,225,180,.14)'; x.lineWidth=1;
+  for(const [yy0,hh] of [[yE,hE],[yA,hA]]){ x.beginPath(); x.moveTo(padL,yy0+hh); x.lineTo(W-padR,yy0+hh); x.stroke(); }
+  x.font='10px sans-serif'; x.fillStyle='rgba(240,226,192,.55)'; x.textAlign='center';
+  for(let tt=60;tt<=t1;tt+=60){ const xx=padL+(tt-t0)/tspan*(W-padL-padR); if(xx<W-padR-12){
+    x.strokeStyle='rgba(255,225,180,.10)'; x.beginPath(); x.moveTo(xx,yE); x.lineTo(xx,yA+hA); x.stroke();
+    x.fillText(Math.round(tt/60)+'м',xx,H-2); } }
+  line(h.map(p=>p.e0),maxE,yE,hE,'#6fd06f');
+  line(h.map(p=>p.e1),maxE,yE,hE,'#e06a5a');
+  line(h.map(p=>p.a0),maxA,yA,hA,'#7ab6ff',[5,4]);
+  line(h.map(p=>p.a1),maxA,yA,hA,'#ffb45a',[5,4]);
+  x.fillStyle='rgba(240,226,192,.5)'; x.textAlign='left';
+  x.fillText('экономика',padL+2,yE+9); x.fillText('армии',padL+2,yA+9);
+}
+
 function onGameOver(){
   Game.running=false;
   Game.sound && Game.sound.stopMusic(1.2);
@@ -284,6 +322,7 @@ function onGameOver(){
     `Потери: <b>${s.lost}</b><br>`+
     `Армия на конец: <b>${armyCount(0)}</b> против <b>${armyCount(1)}</b>`+
     (ach?`<div style="margin-top:10px;border-top:1px solid rgba(255,215,122,.35);padding-top:8px">${ach}</div>`:'');
+  drawEndGraph();
   document.getElementById('endScreen').classList.remove('hidden');
 }
 function fmtTime(t){ t=Math.floor(t); return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0'); }

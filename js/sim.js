@@ -278,6 +278,9 @@ function makeGame(map){
     },
     bot:{state:'econ',timer:0},
     stats:{0:{built:0,killed:0,lost:0,wallsBuilt:0},1:{built:0,killed:0,lost:0,wallsBuilt:0}},
+    // история матча для графика финального экрана: сэмпл раз в HIST_DT сек
+    // {t, e0/e1 — суммарные ресурсы, a0/a1 — армии}. Пустой до первого сэмпла.
+    hist:[], histNext:0,
   };
 }
 function addBuilding(pid, type, tx, ty){
@@ -1787,4 +1790,11 @@ function simTick(dt){
   G.puffs=G.puffs.filter(p=>p.t<1.2);
   computeFog(0); computeFog(1);
   updateBot(dt);
+  // сэмпл истории матча (график финального экрана) — раз в 10 секунд
+  if(G.time>=G.histNext){
+    G.histNext=G.time+10;
+    const eco=pid=>{const p=G.players[pid];return p.res.w+p.res.s+p.res.i+p.res.f;};
+    G.hist.push({t:Math.round(G.time), e0:Math.round(eco(0)), e1:Math.round(eco(1)), a0:armyCount(0), a1:armyCount(1)});
+    while(G.hist.length>400) G.hist.shift();   // потолок памяти: 400 точек = ~час игры
+  }
 }

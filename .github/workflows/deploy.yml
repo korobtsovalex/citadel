@@ -51,6 +51,7 @@ jobs:
           node tools/recordscheck.js
           node tools/forgecheck.js
           node tools/campcheck.js
+          node tools/graphcheck.js
           node tools/priocheck.js
           node tools/retaliatecheck.js
           node tools/rivercheck.js
