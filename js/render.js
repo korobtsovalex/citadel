@@ -347,6 +347,12 @@ function drawBuilding(ctx,b,vis){
     footprintPath(ctx,b.tx,b.ty,b.fp);
     ctx.fillStyle=b.owner===0?'#536e83':'#95564c';
     ctx.fill();
+    if(def.glyph){   // здание без спрайта: различающий глиф (напр. Кузница ⚒)
+      ctx.font=`${Math.round(TW*0.55)}px serif`;
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillStyle='rgba(255,255,255,.92)';
+      ctx.fillText(def.glyph, baseX, baseY-w*0.30);
+    }
   }
   if(!b.built){
     // леса стройки

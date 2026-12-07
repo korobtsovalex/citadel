@@ -16,6 +16,10 @@ const BUILD = {
   quarry:  {name:'Каменоломня', cat:'econ', cost:{w:50,s:10}, time:12, hp:400, fp:1, img:'miner', flip:false, scale:.8, vision:4, dropFor:'s', armor:5},
   ironsite:{name:'Рудник', cat:'econ', cost:{w:60,s:30}, time:15, hp:400, fp:1, img:'stone_miner', flip:false, scale:.8, vision:4, dropFor:'i', armor:5},
   barracks:{name:'Казармы', cat:'mil', cost:{w:80,s:40}, time:15, hp:600, fp:1, img:'kazarma', flip:false, scale:.95, vision:5, armor:5},
+  // Кузница — открывает боевые улучшения (закалка/топоры/кладкая). Пока не
+  // построена, кнопки апгрейдов закрыты. Отдельного спрайта нет — рисуется
+  // условным ромбом с глифом (см. render drawBuildingGlyph).
+  forge:   {name:'Кузница', cat:'mil', cost:{w:70,s:60,i:20}, time:16, hp:500, fp:1, img:'forge', flip:false, scale:.9, vision:5, armor:5, glyph:'⚒'},
   siege:   {name:'Осадный лагерь', cat:'mil', cost:{w:120,s:50,i:30}, time:20, hp:500, fp:1, img:'osadniy', flip:false, scale:1.0, vision:5, armor:5},
   // img2 — альтернативная ориентация стены (поворот на 90°): wall ↔ wall_90
   wall:    {name:'Стена', cat:'def', cost:{w:10,s:20}, time:5, hp:500, fp:1, img:'wall', img2:'wall_90', flip:false, scale:.6, vision:4, armor:5},
@@ -1112,9 +1116,13 @@ const UPGRADES = {
   masonry:{name:'Каменная кладка', max:1, cost:()=>({s:240}),               desc:()=>'+30% HP стен и башен'},
 };
 const INFANTRY={spearman:1,archer:1,swordsman:1};
+// Боевые улучшения доступны только после постройки Кузницы. Отдельный хелпер,
+// чтобы UI мог сказать «сначала постройте Кузницу», а не показывать мёртвую кнопку.
+function forgeReady(pid){ return !!hasBuilt(pid,'forge'); }
 function upgradeInfo(pid,key){
   const def=UPGRADES[key]; const lv=(G.up[pid]||{})[key]||0;
   if(!def||lv>=def.max) return {ok:false,lv,maxed:true,cost:null};
+  if(!forgeReady(pid)) return {ok:false,lv,maxed:false,cost:def.cost(lv),needForge:true};
   return {ok:canAfford(pid,def.cost(lv)), lv, maxed:false, cost:def.cost(lv)};
 }
 /* ================= УКРЕПЛЕНИЕ БАШЕН (пер-building) =================
@@ -1148,6 +1156,7 @@ const fortRangeMul = b => 1+0.1*((b&&b.up)||0);
 const fortPowerMul = from => (from&&from.fp!==undefined&&(from.type==='tower'||from.type==='cannon')) ? 1+0.15*(from.up||0) : 1;
 
 function applyUpgrade(pid,key){
+  if(!forgeReady(pid)) return false;   // улучшения закрыты без Кузницы
   const inf=upgradeInfo(pid,key);
   if(!inf.ok||inf.maxed) return false;
   payCost(pid,UPGRADES[key].cost(inf.lv));

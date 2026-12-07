@@ -49,6 +49,7 @@ jobs:
           node tools/fortupcheck.js
           node tools/botcountercheck.js
           node tools/recordscheck.js
+          node tools/forgecheck.js
           node tools/priocheck.js
           node tools/retaliatecheck.js
           node tools/rivercheck.js

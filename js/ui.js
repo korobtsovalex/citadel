@@ -3,7 +3,7 @@
 
 const BUILD_TABS = {
   econ: {label:'Экономика', items:['house','store','farm','sawmill','quarry','ironsite']},
-  mil:  {label:'Военные', items:['barracks','siege']},
+  mil:  {label:'Военные', items:['barracks','siege','forge']},
   def:  {label:'Оборона', items:['wall','gate','tower','cannon']},
 };
 const TRAINABLE = {
@@ -84,7 +84,7 @@ function buildBottombar(){
   const canT=(TRAINABLE[b0?b0.type:'']||[]).map(ut=>ut+(canTrainUnit(0,ut)?1:0)).join('');
   // состояние апгрейдов Кузницы — влияет на пересборку кнопок (уровень/доступность),
   // но не живой счётчик ресурсов сам по себе (иначе кнопка «загоралась» бы каждые 250мс)
-  const upSig=b0&&b0.type==='keep'?['blade','tools','masonry'].map(k=>{const inf=upgradeInfo(0,k);return k+inf.lv+(inf.ok?1:0);}).join(''):'';
+  const upSig=b0&&b0.type==='forge'?['blade','tools','masonry'].map(k=>{const inf=upgradeInfo(0,k);return k+inf.lv+(inf.ok?1:0);}).join(''):'';
   // «Починить» — активна ли (хватает ли ресурсов на остаток) — тоже в сигнатуре,
   // но порог грубый: целый процент HP, чтобы не пересобирать панель каждые 250мс
   const repSig=b0?[Math.ceil((b0.maxHp-b0.hp)/b0.maxHp*100)].concat(['w','s','i','f'].map(k=>{const c=repairCostOf(b0);return c[k]?((G.players[0].res[k]*100/c[k])|0):'-';})).join(','):'';
@@ -158,8 +158,8 @@ function buildBottombar(){
       rb.onclick=()=>{ if(recruitPeasant(0)&&Game.sound)Game.sound.click(); refreshUI(); };
       btnsEl.appendChild(rb);
     }
-    // Кузница (в донжоне): три улучшения — куда тратить ресурсы в затяжной партии
-    if(b.type==='keep'){
+    // Кузница (выделите Кузницу): три улучшения — куда тратить ресурсы в затяжной партии
+    if(b.type==='forge'){
       const uph=document.createElement('div'); uph.className='head'; uph.textContent='Кузница:';
       info.appendChild(uph);
       for(const key of ['blade','tools','masonry']){
@@ -169,7 +169,7 @@ function buildBottombar(){
         const lvTxt=inf.maxed?'МАКС':'ур.'+(inf.lv+1);
         btn.innerHTML=`${def.name}<span class="cost">${lvTxt} · ${inf.maxed?'—':costText(inf.cost)}</span>`;
         btn.title=def.desc(inf.lv);
-        if(!inf.maxed) btn.onclick=()=>{ if(applyUpgrade(0,key)&&Game.sound)Game.sound.click(); refreshUI(); };
+        if(!inf.maxed && !inf.needForge) btn.onclick=()=>{ if(applyUpgrade(0,key)&&Game.sound)Game.sound.click(); refreshUI(); };
         btnsEl.appendChild(btn);
       }
     }
