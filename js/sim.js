@@ -305,8 +305,9 @@ function makeGame(map){
     buildingAt:new Int32Array(MAP*MAP),
     buildings:[], buildingsById:{}, units:[], unitsById:{}, projs:[], floaties:[], booms:[],
     // визуал разрушений: rubble — щебень на месте снесённого здания (лежит до
-    // конца матча, перекрывается новой постройкой), shards/puffs — частицы
-    rubble:[], shards:[], puffs:[],
+    // конца матча, перекрывается новой постройкой), shards/puffs — частицы,
+    // dying — «гибнущие» здания: спрайт проседает в дым ~1с, затем оседает щебень
+    rubble:[], shards:[], puffs:[], dying:[],
     keep0:null, keep1:null,
     players:{
       0:{id:0,isBot:false,name:'Вы',res:{w:200,s:100,i:50,f:150},popMax:5,peasantTimer:PEASANT_INTERVAL,trainQ:[],fogExplored:new Uint8Array(MAP*MAP),fogVisible:new Uint8Array(MAP*MAP)},
@@ -761,23 +762,55 @@ function applyHit(attType, owner, def, isRanged, from){
 }
 function veteranRank(kills){ return kills>=12?3 : kills>=7?2 : kills>=3?1 : 0; }
 function vetMul(u){ return (u && u.rank) ? 1+0.1*u.rank : 1; }
-/* Визуал разрушения здания (ТЗ-9): щебень ложится на место постройки и лежит
-   до конца матча (new building перекроет), осколки разлетаются на ~1с, пыль
-   поднимается и тает. Чистая графика: на симуляцию/проходимость не влияет. */
-function spawnRubble(b){
-  const c=buildingCenter(b);
-  const n=Math.min(14,4+b.fp*b.fp*3);
+/* Визуал разрушения здания (ТЗ-9, Ф-13): здание НЕ исчезает мгновенно — его
+   спрайт на ~1с проседает в дым (G.dying, см. drawDying в render.js), и лишь
+   затем на место ложится щебень (G.rubble — лежит до конца матча, перекрывается
+   новой постройкой). В момент удара: осколки разлетаются, пыль поднимается.
+   Чистая графика: на симуляцию/проходимость не влияет (тайлы сняты сразу). */
+const DIE_TIME=1.0;                 // длительность просадки спрайта, сек
+function settleRubble(c,fp){        // щебень оседает в конце просадки
+  const n=Math.min(14,4+fp*fp*3);
   for(let k=0;k<n;k++){
-    G.rubble.push({x:c.x+rnd(-1,1)*TW*0.5*b.fp, y:c.y+rnd(-1,1)*TH*0.5*b.fp,
+    G.rubble.push({x:c.x+rnd(-1,1)*TW*0.5*fp, y:c.y+rnd(-1,1)*TH*0.5*fp,
                    r:rnd(2.5,6), a:rnd(0,6.283), c:Math.random()<.5?'#6b655c':'#837c70'});
   }
+}
+function spawnRubble(b){
+  const c=buildingCenter(b);
+  // «гибнущее» здание: снимок для отрисовки просадки (сам объект уже удалён из G.buildings)
+  G.dying.push({type:b.type, owner:b.owner, tx:b.tx, ty:b.ty, fp:b.fp,
+                rot:b.rot, open:b.open, x:c.x, y:c.y, t:0, _p:0});
   for(let k=0;k<Math.min(10,4+b.fp*2);k++){
     const ang=rnd(-Math.PI,0), sp=rnd(40,140);
     G.shards.push({x:c.x, y:c.y-10, vx:Math.cos(ang)*sp, vy:Math.sin(ang)*sp, r:rnd(1.5,3.5), t:0,
                    c:Math.random()<.35?'#c9bfab':'#57524a'});
   }
-  for(let k=0;k<4+b.fp;k++){
+  for(let k=0;k<3+Math.round(b.fp*0.5);k++){
     G.puffs.push({x:c.x+rnd(-1,1)*TW*0.3*b.fp, y:c.y-6, vy:rnd(-26,-14), r:rnd(6,12), t:0});
+  }
+}
+/* Шаг анимации смерти: дым из-под проседающего спрайта; по истечении DIE_TIME
+   щебень оседает. Вызывается из frame() (main.js) сырым dt — анимация доигрывается
+   и после конца матча: Донжон рушится уже под финальным экраном. */
+function dyingTick(dt){
+  if(!G||!G.dying) return;
+  for(const d of G.dying){
+    d.t+=dt; d._p+=dt;
+    if(d.t<DIE_TIME && d._p>0.11){ d._p=0;
+      G.puffs.push({x:d.x+rnd(-1,1)*TW*0.35*d.fp, y:d.y-6-10*(1-d.t/DIE_TIME),
+                    vy:rnd(-30,-16), r:rnd(5,11), t:0});
+    }
+    if(d.t>=DIE_TIME) settleRubble(d, d.fp);
+  }
+  G.dying=G.dying.filter(d=>d.t<DIE_TIME);
+  // после конца матча simTick не идёт — частицы «доигрывают» здесь, иначе застынут в воздухе
+  if(G.over){
+    for(const s of G.shards){ s.t+=dt; s.vy+=340*dt; s.x+=s.vx*dt; s.y+=s.vy*dt; }
+    G.shards=G.shards.filter(s=>s.t<1.1);
+    for(const p of G.puffs){ p.t+=dt; p.y+=p.vy*dt; p.r+=14*dt; }
+    G.puffs=G.puffs.filter(p=>p.t<1.2);
+    for(const bo of G.booms) bo.t+=dt;
+    G.booms=G.booms.filter(bo=>bo.t<0.45);
   }
 }
 function destroyEntity(e, killerPid){
@@ -1860,6 +1893,7 @@ function simTick(dt){
   G.shards=G.shards.filter(s=>s.t<1.1);
   for(const p of G.puffs){ p.t+=dt; p.y+=p.vy*dt; p.r+=14*dt; }
   G.puffs=G.puffs.filter(p=>p.t<1.2);
+  dyingTick(dt);   // просадка гибнущих зданий (G.over-ветка здесь не сработает — выход выше)
   computeFog(0); computeFog(1);
   weatherTick(dt);
   updateBot(dt);

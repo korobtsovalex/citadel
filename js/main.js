@@ -355,6 +355,8 @@ function frame(ts){
     missionTick(dt*speedFactor());   // сценарные события/цели — игровым темпом
     if(G.over) onGameOver();
   }
+  // после конца матча simTick стоит — анимация падения Донжона доигрывается сырым dt
+  if(G && G.over && !Game.paused) dyingTick(dt);
   if(G) render();
   if(G && Game.running){
     groupPrune();   // отряды управления: выкинуть id погибших/гарнизонных

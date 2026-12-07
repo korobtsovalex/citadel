@@ -112,6 +112,13 @@ function render(){
     if(!vis && !exp) continue;
     items.push({y:buildingBase(b), kind:'b', o:b, vis});   // сортировка по переднему углу — юнит перед зданием рисуется поверх
   }
+  // «гибнущие» здания (~1с после сноса): сортируются с остальными по основанию
+  if(G.dying){
+    for(const d of G.dying){
+      if(!fe[clamp(Math.round(d.ty),0,MAP-1)*MAP+clamp(Math.round(d.tx),0,MAP-1)]) continue;
+      items.push({y:buildingBase(d), kind:'dying', o:d});
+    }
+  }
   for(const u of G.units){
     if(u.garrisonB) continue;   // лучники в башне — невидимы (их «носит» спрайт башни)
     const t=pxToTile(u.x,u.y); const ti=Math.round(t.y)*MAP+Math.round(t.x);
@@ -123,6 +130,7 @@ function render(){
   items.sort((a,b)=>a.y-b.y);
   for(const it of items){
     if(it.kind==='b') drawBuilding(ctx, it.o, it.vis);
+    else if(it.kind==='dying') drawDying(ctx, it.o);
     else if(it.kind==='dshadow'){
       ctx.fillStyle='rgba(0,0,0,.32)';
       ctx.beginPath(); ctx.ellipse(it.o.x,it.o.y,26,11,0,0,Math.PI*2); ctx.fill();
@@ -339,12 +347,14 @@ function drawWeather(ctx, cv){
     ctx.fillStyle='rgba(30,44,60,0.10)'; ctx.fillRect(0,0,W,H);   // лёгкое похолодание кадра
   }
 }
+/* ширина спрайта здания по типу и фундаменту — общая для постройки/призрака/гибели */
+function bldW(type,fp){ return TW*fp*(type==='keep'?1.25:(type==='wall'?1.1:((type==='tower'||type==='cannon')?1.12:(type==='siege'?1.6:(type==='barracks'?1.26:(type==='house'?0.945:(type==='farm'?1.155:1.05))))))); }
 function drawBuildingSprite(ctx,type,tx,ty,tint){
   const def=BUILD[type];
   const img=imgOf((Game.wallRot&&def.img2) ? def.img2 : def.img);   // поворот стены на 90°
   const cc=tileToPx(tx+(def.fp-1)/2, ty+(def.fp-1)/2);
   const baseX=cc.x, baseY=tileToPx(tx+def.fp,ty+def.fp).y;   // стоим на переднем угле
-  const w=TW*def.fp*(type==='keep'?1.25:(type==='wall'?1.1:((type==='tower'||type==='cannon')?1.12:(type==='siege'?1.6:(type==='barracks'?1.26:(type==='house'?0.945:(type==='farm'?1.155:1.05)))))));   // хижина −10%, ферма +10%
+  const w=bldW(type,def.fp);   // хижина −10%, ферма +10%
   // подсветка клетки
   footprintPath(ctx,tx,ty,def.fp);
   ctx.fillStyle=tint; ctx.fill();
@@ -358,6 +368,31 @@ function drawBuildingSprite(ctx,type,tx,ty,tint){
     ctx.globalAlpha=1;
   }
 }
+/* Анимация смерти здания (Ф-13): спрайт проседает в землю, слегка трясётся,
+   темнеет и тает за DIE_TIME; дым из-под него идёт в G.puffs, щебень оседает
+   в settleRubble (sim.js). Данные — снимок G.dying (здание уже удалено). */
+function drawDying(ctx,d){
+  const def=BUILD[d.type];
+  const img=imgOf(def.frames?def.img:(d.rot&&def.img2?def.img2:def.img));
+  const cc=tileToPx(d.tx+(d.fp-1)/2, d.ty+(d.fp-1)/2);
+  const baseX=cc.x, baseY=tileToPx(d.tx+d.fp,d.ty+d.fp).y;
+  const p=Math.min(1,d.t/DIE_TIME);                 // 0..1 прогресс обвала
+  const w=bldW(d.type,d.fp);
+  ctx.globalAlpha=p<0.7?1:1-(p-0.7)/0.3;            // тает в последние 30%
+  if(img){
+    const h=w*img.height/img.width*(1-p*p*0.92);     // проседает (ускоряясь — обвал)
+    const shake=p<0.35?Math.sin(d.t*42)*2.2*(0.35-p)/0.35:0;   // дрожь в первые мгновения
+    ctx.save();
+    if(def.flip){ ctx.translate(baseX,0); ctx.scale(-1,1); ctx.translate(-baseX,0); }
+    ctx.drawImage(img, baseX-w/2+shake, baseY-h+2, w, h);
+    ctx.restore();
+  } else {
+    ctx.fillStyle=d.owner===0?'#536e83':'#95564c';
+    footprintPath(ctx,d.tx,d.ty,d.fp);
+    ctx.save(); ctx.translate(0,-(1-p)*6); ctx.fill(); ctx.restore();
+  }
+  ctx.globalAlpha=1;
+}
 function drawBuilding(ctx,b,vis){
   const def=BUILD[b.type];
   // башня: f0 без лучников / f1 с гарнизоном; ворота: закрытые/открытые
@@ -367,7 +402,7 @@ function drawBuilding(ctx,b,vis){
                        : imgOf(b.rot&&def.img2 ? def.img2 : def.img);   // поворот стены на 90°
   const cc=tileToPx(b.tx+(b.fp-1)/2, b.ty+(b.fp-1)/2);
   const baseX=cc.x, baseY=tileToPx(b.tx+b.fp,b.ty+b.fp).y;   // основание — передний угол фундамента
-  const w=TW*b.fp*(b.type==='keep'?1.25:(b.type==='wall'?1.1:((b.type==='tower'||b.type==='cannon')?1.12:(b.type==='siege'?1.6:(b.type==='barracks'?1.26:(b.type==='house'?0.945:(b.type==='farm'?1.155:1.05)))))));   // хижина −10%, ферма +10%
+  const w=bldW(b.type,b.fp);   // хижина −10%, ферма +10%
   ctx.globalAlpha=vis?1:0.55;
   if(img){
     const h=w*img.height/img.width;
