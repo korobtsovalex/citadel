@@ -21,9 +21,13 @@ G.bot.timer=1e9; G.dragonTimer=1e9;
 G.players[0].peasantTimer=1e9; G.players[1].peasantTimer=1e9;
 
 // ставим свою стену иносим её
+// рабочее присутствие: крестьянин рядом с кандидатом (правило: стройка ≤3 клеток)
 function freeSpot(){
   for(let k=0;k<60;k++){ const x=P0_BASE[0]+3+k, y=P0_BASE[1]+1+(k%5);
-    if(tilePassable(x,y,0) && canPlace(0,'wall',x,y)) return [x,y]; }
+    if(!tilePassable(x,y,0)) continue;
+    if(tilePassable(x+1,y,0)) addUnit(0,'peasant',x+1,y,G.keep0);
+    else if(tilePassable(x,y+1,0)) addUnit(0,'peasant',x,y+1,G.keep0);
+    if(canPlace(0,'wall',x,y)) return [x,y]; }
   throw 'no spot';
 }
 const [wx,wy]=freeSpot();

@@ -23,7 +23,10 @@ G.players[0].peasantTimer=1e9; G.players[1].peasantTimer=1e9;
 // свободная проходимая клетка рядом с базой бота
 function spot(dx,dy){
   for(let k=0;k<40;k++){ const x=P1_BASE[0]-3-k, y=P1_BASE[1]+1+(k%7);
-    if(tilePassable(x,y,1) && canPlace(1,'wall',x,y)) return [x,y]; }
+    if(!tilePassable(x,y,1)) continue;
+    if(tilePassable(x+1,y,1)) addUnit(1,'peasant',x+1,y,G.keep1);
+    else if(tilePassable(x,y+1,1)) addUnit(1,'peasant',x,y+1,G.keep1);
+    if(canPlace(1,'wall',x,y)) return [x,y]; }
   throw 'no spot';
 }
 const [wx,wy]=spot();

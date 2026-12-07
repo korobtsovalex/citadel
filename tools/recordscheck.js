@@ -60,11 +60,35 @@ r.push((JSON.stringify(Records.data.fastWin)===fwBefore && Records.data.waves===
 { const flat=(cx,cy)=>{ for(let dx=-2;dx<=9;dx++)for(let dy=-2;dy<=2;dy++){ const i=(cy+dy)*MAP+(cx+dx); if(i>=0&&i<MAP*MAP){G.map[i]=TERRAIN.GRASS;G.deposit[i]=0;} } };
   flat(20,20);
   G.players[0].res={w:9999,s:9999,i:9999,f:9999};
+  // рабочие вдоль линии протяжки (правило: стройка ≤3 клеток от крестьянина)
+  addUnit(0,'peasant',21,21,G.keep0);
+  addUnit(0,'peasant',26,21,G.keep0);
   let placed=0, fail=-1;
   for(let k=0;k<7;k++){ const b=tryPlace(0,'wall',20+k,20); if(b)placed++; else { fail=k; break; } }
   r.push((placed===7?'PASS':'FAIL:placed='+placed+' at '+fail)+'  5 wall chain 7 tiles drag-able');
   // повторная попытка на занятый тайл — null (drag не должен «накладывать» стены)
   r.push((tryPlace(0,'wall',21,20)===null?'PASS':'FAIL:stacked')+'  5b occupied tile refused');
+  // дальше 3 клеток от любого крестьянина — строить нельзя
+  r.push((tryPlace(0,'wall',29,18)===null?'PASS':'FAIL:far-built')+'  5c beyond 3 tiles of any peasant -> refused');
+}
+/* --- 6. Правило «стройка ≤3 клеток от крестьянина» --- */
+{ const cx=15, cy=38;   // чистый угол: в границах MAP=52, подальше от обеих баз
+  const flat=()=>{ for(let dx=-2;dx<=9;dx++)for(let dy=-2;dy<=2;dy++){ const i=(cy+dy)*MAP+(cx+dx); if(i>=0&&i<MAP*MAP){G.map[i]=TERRAIN.GRASS;G.deposit[i]=0;G.buildingAt[i]=0;} } };
+  flat();
+  G.players[0].res={w:9999,s:9999,i:9999,f:9999};
+  addUnit(0,'peasant',cx,cy,G.keep0);
+  // в пределах 3 (по ближайшей клетке фундамента) — можно
+  r.push((tryPlace(0,'wall',cx+2,cy+1)!==null?'PASS':'FAIL:near refused')+'  6 site within 3 tiles -> allowed');
+  // ровно грань: dx=2,dy=2 → 2.83 — можно
+  r.push((tryPlace(0,'wall',cx+2,cy+2)!==null?'PASS':'FAIL:diag refused')+'  6b diagonal edge allowed');
+  // дальше 3 — нельзя (dx=5)
+  r.push((tryPlace(0,'wall',cx+5,cy)===null?'PASS':'FAIL:far allowed')+'  6c beyond 3 tiles -> refused');
+  // чужой крестьянин НЕ считается: свой далеко (6), враг рядом — всё равно отказ
+  addUnit(1,'peasant',cx+6,cy,null);
+  r.push((tryPlace(0,'wall',cx+6,cy)===null?'PASS':'FAIL:enemy worker counted')+'  6d enemy peasant does not count');
+  // а свой рабочий рядом — можно (тот же тайл, теперь есть свой в радиусе)
+  addUnit(0,'peasant',cx+7,cy,G.keep0);
+  r.push((tryPlace(0,'wall',cx+6,cy)!==null?'PASS':'FAIL:own worker ignored')+'  6e own peasant in range -> allowed');
 }
 console.log(r.join('\\n'));
 if(r.filter(x=>x.startsWith('FAIL')).length) process.exit(1);

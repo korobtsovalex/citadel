@@ -309,7 +309,27 @@ function terrainUnder(tx,fp,ty,type){
   for(let x=tx;x<tx+fp;x++) for(let y=ty;y<ty+fp;y++) if(G.map[y*MAP+x]===type) return true;
   return false;
 }
-function canPlace(pid,type,tx,ty){
+// Правила размещения построек. Любое строение можно ставить ТОЛЬКО в пределах
+// BUILD_PEASANT_R клеток от своего крестьянина (расстояние по тайлам от любой
+// клетки фундамента до крестьянина). Так стройка привязана к присутствию рабочих.
+const BUILD_PEASANT_R=3;
+function peasantNearSite(pid,tx,ty,fp){
+  const r2=BUILD_PEASANT_R*BUILD_PEASANT_R;
+  for(const u of G.units){
+    if(u.type!=='peasant'||u.owner!==pid||u.hp<=0) continue;
+    const t=uTile(u);
+    // ближайшая точка прямоугольника фундамента к тайлу крестьянина
+    const nx=Math.max(tx,Math.min(t.x,tx+fp-1));
+    const ny=Math.max(ty,Math.min(t.y,ty+fp-1));
+    const dx=t.x-nx, dy=t.y-ny;
+    if(dx*dx+dy*dy<=r2) return true;
+  }
+  return false;
+}
+// Место физически пригодно (границы, свободно, рельеф) — БЕЗ учёта присутствия
+// рабочего. Отдельно от canPlace, чтобы UI мог подсказать «нужен крестьянин рядом»,
+// отличив его от занятости/рельефа.
+function placeTerrainOk(type,tx,ty){
   const def=BUILD[type];
   if(tx<0||ty<0||tx+def.fp>MAP||ty+def.fp>MAP) return false;
   for(let x=tx;x<tx+def.fp;x++) for(let y=ty;y<ty+def.fp;y++){
@@ -318,6 +338,11 @@ function canPlace(pid,type,tx,ty){
     if(t===TERRAIN.FOREST||t===TERRAIN.ROCK||t===TERRAIN.IRON||t===TERRAIN.WATER) return false;
   }
   if(def.needT && !terrainUnder(tx,def.fp,ty,def.needT)) return false;
+  return true;
+}
+function canPlace(pid,type,tx,ty){
+  if(!placeTerrainOk(type,tx,ty)) return false;
+  if(!peasantNearSite(pid,tx,ty,BUILD[type].fp)) return false;
   return true;
 }
 function tryPlace(pid,type,tx,ty){

@@ -306,6 +306,17 @@ function togglePause(force){
   } else { el.classList.add('hidden'); Game.sound && Game.sound.startMusic(); }   // сняли паузу — дрон возвращается
 }
 
+/* Попытка поставить здание + подсказка, если отказ именно из-за отсутствия
+   рабочего рядом (место при этом свободно и рельеф подходит). */
+function tryPlaceHint(pid,type,tx,ty){
+  const b=tryPlace(pid,type,tx,ty);
+  if(!b && placeTerrainOk(type,tx,ty) && !peasantNearSite(pid,tx,ty,BUILD[type].fp)){
+    const p=tileToPx(tx,ty);
+    floaty(p.x,p.y-40,'Нужен крестьянин рядом (≤3)','#ff9b9b');
+  }
+  return b;
+}
+
 /* ---------- мышь ---------- */
 function initInput(){
   const cv=document.getElementById('world');
@@ -325,7 +336,7 @@ function initInput(){
       if(Game.pendingCmd==='patrol'){ doPatrol(mx,my); return; }
       if(Game.buildMode){
         const t=screenToTile(mx,my);
-        const b=tryPlace(0,Game.buildMode,t.tx,t.ty);
+        const b=tryPlaceHint(0,Game.buildMode,t.tx,t.ty);
         // Стена: режим НЕ глушим — старт drag-цепочки (тяни ЛКМ — стена растёт
         // по тайлам; Esc/ПКМ — отмена). Остальные постройки — как раньше.
         if(Game.buildMode==='wall'){ Game.wallDrag={tx:t.tx,ty:t.ty}; }
@@ -461,7 +472,7 @@ function initInput(){
       // старт свайпа стеной: ставим первую секцию, дальше — по движению пальца
       tMode='wallDrag';
       const t=screenToTile(p.x,p.y); Game.wallDrag={tx:t.tx,ty:t.ty};
-      if(tryPlace(0,'wall',t.tx,t.ty)&&Game.sound)Game.sound.place();
+      if(tryPlaceHint(0,'wall',t.tx,t.ty)&&Game.sound)Game.sound.place();
       return;
     }
     tMode='box';                                                  // начали вести рамку
@@ -481,7 +492,7 @@ function initInput(){
       const p=tStart;
       if(Game.pendingCmd==='patrol'){ doPatrol(p.x,p.y); }
       else if(Game.buildMode){
-        const t=screenToTile(p.x,p.y); tryPlace(0,Game.buildMode,t.tx,t.ty); refreshUI();
+        const t=screenToTile(p.x,p.y); tryPlaceHint(0,Game.buildMode,t.tx,t.ty); refreshUI();
       } else { pickSingle(p.x,p.y,false); if(Game.sound&&Game.sel.length) Game.sound.select(); refreshUI(); }
     }
     tClear();
