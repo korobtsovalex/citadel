@@ -17,9 +17,8 @@ const BUILD = {
   ironsite:{name:'Рудник', cat:'econ', cost:{w:60,s:30}, time:15, hp:400, fp:1, img:'stone_miner', flip:false, scale:.8, vision:4, dropFor:'i', armor:5},
   barracks:{name:'Казармы', cat:'mil', cost:{w:80,s:40}, time:15, hp:600, fp:1, img:'kazarma', flip:false, scale:.95, vision:5, armor:5},
   // Кузница — открывает боевые улучшения (закалка/топоры/кладкая). Пока не
-  // построена, кнопки апгрейдов закрыты. Отдельного спрайта нет — рисуется
-  // условным ромбом с глифом (см. render drawBuildingGlyph).
-  forge:   {name:'Кузница', cat:'mil', cost:{w:70,s:60,i:20}, time:16, hp:500, fp:1, img:'forge', flip:false, scale:.9, vision:5, armor:5, glyph:'⚒'},
+  // построена, кнопки апгрейдов закрыты.
+  forge:   {name:'Кузница', cat:'mil', cost:{w:70,s:60,i:20}, time:16, hp:500, fp:1, img:'blacksmith', flip:false, scale:.9, vision:5, armor:5},
   siege:   {name:'Осадный лагерь', cat:'mil', cost:{w:120,s:50,i:30}, time:20, hp:500, fp:1, img:'osadniy', flip:false, scale:1.0, vision:5, armor:5},
   // img2 — альтернативная ориентация стены (поворот на 90°): wall ↔ wall_90
   wall:    {name:'Стена', cat:'def', cost:{w:10,s:20}, time:5, hp:500, fp:1, img:'wall', img2:'wall_90', flip:false, scale:.6, vision:4, armor:5},
