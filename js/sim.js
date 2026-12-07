@@ -240,6 +240,9 @@ function armorOf(e){ return isBuilding(e) ? (BUILD[e.type].armor||0) : UNIT[e.ty
    • стоишь плечом к скале/жиле — «возвышенность», обзор +2 тайла.
    Симметрично: правило честное и для игрока, и для бота. */
 const FOREST_COVER=0.25, HIGH_GROUND_VIS=2;
+/* Мораль (ТЗ-6): <30% HP — срыв и отход к донжону на 6с, ускоренным шагом;
+   повторный срыв возможен только после восстановления выше 55%. */
+const MORALE_RUN=6, MORALE_SPRINT=1.35;
 function terrainAtTile(x,y){ return (x<0||y<0||x>=MAP||y>=MAP) ? -1 : G.map[y*MAP+x]; }
 function adjacentTo(u, kind){ const t=uTile(u), cx=Math.round(t.x), cy=Math.round(t.y);
   return terrainAtTile(cx+1,cy)===kind||terrainAtTile(cx-1,cy)===kind||
@@ -558,6 +561,7 @@ function ensurePath(u){
     u.target=t;
     if(isBuilding(t)){ tx=t.tx; ty=t.ty; } else { const tt=pxToTile(t.x,t.y); tx=Math.round(tt.x); ty=Math.round(tt.y); }
   } else if(o.kind==='move'||o.kind==='amove'){ tx=o.tx; ty=o.ty; }
+  else if(o.kind==='flee'){ tx=o.tx; ty=o.ty; }   // паника: марш к знамени
   else if(o.kind==='patrol'){
     if(u.target && u.target.hp>0){ if(isBuilding(u.target)){tx=u.target.tx;ty=u.target.ty;} else {const tt=pxToTile(u.target.x,u.target.y); tx=Math.round(tt.x); ty=Math.round(tt.y);} }
     else { tx=o.alt?o.bx:o.ax; ty=o.alt?o.by:o.ay; }
@@ -1468,6 +1472,35 @@ function combatTick(u, dt, famine){
     if(!b||b.type!=='tower'||b.owner!==u.owner||towerGarrison(b)>garrisonCap(b)){ u.garrisonB=null; u.order={kind:'idle'}; u.path=null; u.needsPath=true; return; }
     u.anim='idle'; return;
   }
+
+  /* ---------- МОРАЛЬ (ТЗ-6) ----------
+   Боец, чьё здоровье рухнуло ниже 30%, теряет стойкость и отходит к знамени
+   (своему донжону) перегруппироваться. Паника ОДНОКРАТНАЯ: снова «сдаться»
+   юнит может, лишь оправившись выше 55% HP — иначе раненый бегал бы туда-сюда.
+   Исключения (осознанные): осадные орудия стоят насмерть, дракон не знает
+   страха, крестьяне живут своей логикой, нейтральные разбойники возвращаются
+   к посту (см. banditCampTick). Симметрично: правило действует на обе армии. */
+  if(u.owner<2 && !def.siegeOnly && !u.flying){
+    const frac=u.hp/u.maxHp;
+    if(frac<0.30 && !u._panicked){ u._panicked=true; u._panicT=MORALE_RUN;
+      floaty(u.x,u.y-46,'отступаю!','#ffcf6b'); }
+    if(frac>0.55) u._panicked=false;   // ожил — снова уязвим к срыву
+    if(u._panicT>0){
+      u._panicT-=dt;
+      const k=b0(u.owner);
+      const arrived=k && Math.hypot(u.x-buildingCenter(k).x, u.y-buildingCenter(k).y) < TILEPX*3;
+      if(!k || arrived || u._panicT<=0){
+        // дошли / выдохлись / знамени нет — перегруппировка на месте (стойка).
+        // Важно: снимаем приказ flee, иначе «повисший» flee не обрабатывается ниже.
+        u._panicT=0; u.order={kind:'stand'}; u.target=null; u.path=null; u.needsPath=true;
+      } else {
+        u.order={kind:'flee', tx:k.tx, ty:k.ty}; u.target=null;
+        if(u.needsPath||u.pathTimer<=0||!u.path) ensurePath(u);
+        stepAlong(u,dt,speed*MORALE_SPRINT); u.anim='walk'; return;
+      }
+    }
+  }
+
 
   // ОХРАНА лагеря: стоит на посту; aggro задаёт banditCampTick. После отрыва —
   // возвращается к посту (иначе расходится по карте и лагерь «пустеет»)
