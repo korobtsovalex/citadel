@@ -395,8 +395,9 @@ function drawDying(ctx,d){
 }
 function drawBuilding(ctx,b,vis){
   const def=BUILD[b.type];
-  // башня: f0 без лучников / f1 с гарнизоном; ворота: закрытые/открытые
-  const img=def.frames ? (b.type==='tower' ? imgOf(towerGarrison(b)>0?'tower2_f1':'tower2_f0')
+  // башня (лист tower4): f0 без лучников / f1 / f2 / f3 — по числу лучников в
+  // гарнизоне (вмещает до 3 — см. garrisonCap); ворота: закрытые/открытые
+  const img=def.frames ? (b.type==='tower' ? imgOf('tower4_f'+Math.min(3,towerGarrison(b)))
                        : b.type==='cannon' ? imgOf(b._anim>0?'cannon_f1':'cannon_f0')   // кадр выстрела
                                             : imgOf(b.open?'gate_f1':'gate_f0'))
                        : imgOf(b.rot&&def.img2 ? def.img2 : def.img);   // поворот стены на 90°
