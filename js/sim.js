@@ -33,7 +33,24 @@ const BUILD = {
   // Канонирская башня: автономная тяжёлая артиллерия (без гарнизона). Ядро: 40 прямое +
   // 15 splash в 1.5 тайла раз в 5.6с; мёртвая зона 1.5 тайла у основания; бьёт и по воздуху (дракон).
   cannon:  {name:'Канонирская башня', cat:'def', cost:{w:60,s:120,i:50}, time:22, hp:1100, fp:1, img:'cannon_f0', frames:true, flip:false, scale:.6, vision:8, armor:6},
+  // Лагерь: раненые бойцы восстанавливаются рядом с ним вчетверо быстрее
+  // (см. unitTick/CAMP_REGEN). Пасивная поддержка вместо «умри или иди домой».
+  camp:    {name:'Лагерь', cat:'def', cost:{w:60,s:20}, time:10, hp:350, fp:1, img:'camp', flip:false, scale:.9, vision:5, armor:4, glyph:'⛺'},
 };
+/* ЛАГЕРЬ: раненые в радиусе восстанавливаются быстрее пассивного регена
+   (0.1 HP/с). 1 HP/с: из 30% до полного — около 2 минут простоя; в бою у
+   лагеря всё равно гибельнее, чем подлечение — это тыловая поддержка. */
+const CAMP_R=2.5, CAMP_REGEN=1.0;
+function nearOwnCamp(u){
+  for(const b of G.buildings){
+    if(b.owner!==u.owner||b.type!=='camp'||!b.built) continue;
+    const t=uTile(u);
+    const nx=Math.max(b.tx,Math.min(t.x,b.tx+b.fp-1));
+    const ny=Math.max(b.ty,Math.min(t.y,b.ty+b.fp-1));
+    if((t.x-nx)*(t.x-nx)+(t.y-ny)*(t.y-ny)<=CAMP_R*CAMP_R) return true;
+  }
+  return false;
+}
 
 const UNIT = {
   // mass — «масса» для расталкивания: тяжёлые не уступают лёгким, таран не сдвинуть
@@ -1705,8 +1722,12 @@ function unitTick(u, dt){
   if(u.flying){ dragonTick(u,dt); u.frame=frameOf(u); return; }
   // здание построили поверх юнита (или втолкнули) — вытолкнуть на свободную клетку
   if(!u.garrisonB) unstickUnit(u);
-  // регенерация людей: +1 HP за 10 секунд (до полного здоровья)
-  if(u.hp>0 && u.hp<u.maxHp) u.hp=Math.min(u.maxHp, u.hp+0.1*dt);
+  // Регенерация: пассивно +1 HP / 10с (как раньше); рядом со своим Лагерем
+  // (≤ CAMP_R тайлов) — быстрее. Голод (нет еды) останавливает реген.
+  if(u.hp>0 && u.hp<u.maxHp && !famine){
+    const rate = (u.owner<2 && nearOwnCamp(u)) ? CAMP_REGEN : 0.1;
+    u.hp=Math.min(u.maxHp, u.hp+rate*dt);
+  }
   if(u.type==='peasant') peasantTick(u,dt,famine); else combatTick(u,dt,famine);
   u.frame=frameOf(u);
   if(u.garrisonB) return;   // лучники в башне не участвуют в расталкивании (они «внутри»)

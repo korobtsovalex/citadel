@@ -4,7 +4,7 @@
 const BUILD_TABS = {
   econ: {label:'Экономика', items:['house','store','farm','sawmill','quarry','ironsite']},
   mil:  {label:'Военные', items:['barracks','siege','forge']},
-  def:  {label:'Оборона', items:['wall','gate','tower','cannon']},
+  def:  {label:'Оборона', items:['wall','gate','tower','cannon','camp']},
 };
 const TRAINABLE = {
   barracks:['spearman','archer','swordsman'],
@@ -114,6 +114,10 @@ function buildBottombar(){
     const q=G.players[0].trainQ.filter(q=>q.src===b.id);
     head.textContent=BUILD[b.type].name+(q.length?` (очередь: ${q.length})`:'');
     info.appendChild(head);
+    // Лагерь: поясняем зону лечения прямо в контекстной панели
+    if(b.type==='camp'){
+      addInfo(`<span style="color:#1d6e2c">Лечит своих в ${CAMP_R} клетках (+${CAMP_REGEN} HP/с)</span>`);
+    }
     // пункты сдачи: показать, сколько живых тайлов вокруг есть на подходе
     if(BUILD[b.type].dropFor){
       const rn={w:'дерево',s:'камень',i:'железо'}[BUILD[b.type].dropFor];
