@@ -27,7 +27,7 @@ const BOT_DIFF = {
    раннер» остаётся лёгким, а «сложная черепаха» — сложной. */
 const BOT_PERSONAS = {
   turtler: {name:'Черепаха', atkNeed:+3, siegeFirst:+90,  waveGap:+30, maxWaves:-1, towers:4, walls:true,  spear:0.15, archer:0.3},
-  runner:  {name:'Рывок',    atkNeed:-2, siegeFirst:-60,  waveGap:-20, towers:1,    walls:false, spear:0.45, archer:0.2, swordsman:0.1},
+  runner:  {name:'Рывок',    atkNeed:-2, siegeFirst:-60,  waveGap:-20, towers:1,    walls:false, spear:0.45, archer:0.2, swordsman:0.1, nightRaid:true},
   hoarder: {name:'Жадина',   atkNeed:+1, siegeFirst:+45,  waveGap:0,   maxWaves:+2, towers:2,   walls:true, farms:1,    extraSiege:true},
 };
 function botApplyDifficulty(diff){
@@ -63,6 +63,7 @@ function botPickPersona(){
   G.bot.wantWalls=!!q.walls;
   G.bot.wantFarms=q.farms||0;
   G.bot.extraSiege=!!q.extraSiege;
+  G.bot.nightRaid=!!q.nightRaid;   // «Рывок»: назначает волну только под покровом ночи
 }
 
 /* --- половина карты бота: тайлы с tx+ty >= MAP --- */
@@ -241,14 +242,22 @@ function botSiegeTick(dt){
   if(s.phase==='none'){
     // условия старта волны — из профиля сложности; после отбоя предыдущей волны
     // действует передышка nextWave; лимит maxWaves ограничивает напор (hard — ∞)
-    if(G.bot.state!=='defense' && G.time>=(G.bot.siegeFirst||SIEGE_FIRST) && G.time>=s.nextWave &&
-       s.wave < (G.bot.maxWaves||99) && botHasBuilt('siege') && army>=need+(G.bot.siegeExtra!=null?G.bot.siegeExtra:SIEGE_EXTRA)){
+    // «Рывок» (nightRaid) держит армию в кулаке до ночи: штурм при пониженном
+    // обзоре игрока. Армия и все прочие условия уже готовы — ждём только темноты.
+    const ready=G.bot.state!=='defense' && G.time>=(G.bot.siegeFirst!=null?G.bot.siegeFirst:SIEGE_FIRST) && G.time>=s.nextWave &&
+       s.wave < (G.bot.maxWaves||99) && botHasBuilt('siege') && army>=need+(G.bot.siegeExtra!=null?G.bot.siegeExtra:SIEGE_EXTRA);
+    const wantNight=G.bot.nightRaid && nightFactor()<0.5;
+    if(ready && wantNight && !G.bot._nw){ G.bot._nw=true; banner('Противник водит дозором у границ — ждёт темноты...','#c7a15a',4); }
+    if(ready && !wantNight){
+      G.bot._nw=false;
+      const night=nightFactor()>=0.5 && G.bot.nightRaid;
       s.phase='rally'; s.timer=G.bot.rallyS||SIEGE_RALLY_S; s.warned=false; s.wave++;
       s.rally=botRallyPoint();
       // лучников в башнях не срываем: иначе уйдёт приказ 'garrison', а garrisonB
       // останется — невидимый юнит зашагает по карте
       for(const u of botArmy()) if(!u.garrisonB) issueHold(u,s.rally);
-      banner('ОСАДА: противник выставляет лагерь у ваших стен','#ffb27a',5);
+      banner(night?'НОЧНОЙ ШТУРМ! Противник выставляет лагерь в темноте'
+                  :'ОСАДА: противник выставляет лагерь у ваших стен', night?'#ff5949':'#ffb27a', 5);
       if(Game&&Game.sound) Game.sound.horn();
     }
     return;

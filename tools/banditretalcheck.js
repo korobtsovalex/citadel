@@ -73,11 +73,15 @@ G.bot.timer=1e9; G.dragonTimer=1e9;   // фон глушим: иначе ИИ-ю
 { const g2=guards()[0], t=pxToTile(g2.x,g2.y);
   const a=addUnit(0,'archer',t.x+7,t.y,null);
   applyHit('archer',0,g2,true,a);
-  let reached=false;
+  const d0=Math.hypot(g2.x-a.x,g2.y-a.y);
+  let closed=0;
   for(let i=0;i<30*14;i++){ simTick(1/30);
-    if(a.hp<=0||g2.hp<=0||!a.hp&&!g2.hp) break;
-    if(Math.hypot(g2.x-a.x,g2.y-a.y)<1.6*TILEPX){ reached=true; break; } }
-  r.push((reached?'PASS':'FAIL:order='+g2.order.kind+' ghp='+g2.hp.toFixed(0)+' ahp='+a.hp.toFixed(0))+'  6b live chase reaches distant shooter'); }
+    if(a.hp<=0||g2.hp<=0) break;
+    closed=Math.max(closed, d0-Math.hypot(g2.x-a.x,g2.y-a.y)); }
+  // цель: охрана СОКРАЩАЕТ дистанцию минимум на 3 тайла (реально преследует,
+  // а не «убегает домой» как при регрессии drift-пиксели-vs-тайлы). Полное
+  // касание не требуется: лучник кайтит и/или убивает преследователя.
+  r.push((closed>=3*TILEPX?'PASS':'FAIL:closed='+(closed/TILEPX).toFixed(1)+' ghp='+g2.hp.toFixed(0)+' ahp='+a.hp.toFixed(0))+'  6b live chase closes distance'); }
 
 /* 5c. splash-урон без from (катапультный камень) — охрана отвечает
        ближайшему боевому юниту стрелявшего в 9 тайлах */

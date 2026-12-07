@@ -55,6 +55,7 @@ jobs:
           node tools/missioncheck.js
           node tools/terrainweathercheck.js
           node tools/moralecheck.js
+          node tools/nightraidcheck.js
           node tools/priocheck.js
           node tools/retaliatecheck.js
           node tools/rivercheck.js
