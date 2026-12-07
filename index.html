@@ -6,7 +6,7 @@
 <title>Цитадель</title>
 <link rel="icon" type="image/png" sizes="192x192" href="favicon.png">
 <link rel="icon" type="image/x-icon" href="favicon.ico">
-<link rel="stylesheet" href="css/style.css?v=87">
+<link rel="stylesheet" href="css/style.css?v=89">
 </head>
 <body>
 <div id="game">
@@ -35,6 +35,9 @@
 
   <!-- Подсказка выделения -->
   <div id="selInfo" class="hidden"></div>
+
+  <!-- Цели учебной миссии (видна только в сценариях) -->
+  <div id="missionPanel" class="hidden"></div>
 
   <!-- Стартовый экран -->
   <div id="startScreen" class="overlay">
@@ -75,6 +78,12 @@
       </div>
       <p id="assetStatus" role="status">Загрузка графики…</p>
       <button id="startBtn" disabled aria-describedby="assetStatus">В БОЙ!</button>
+      <div class="sizeRow" id="missionRow">
+        <span class="sizeLbl">Обучение:</span>
+        <button class="diffBtn missionBtn" data-mission="drill" disabled>Учебный лагерь</button>
+        <button class="diffBtn missionBtn" data-mission="hold" disabled>Держи 4 волны</button>
+        <button class="diffBtn missionBtn" data-mission="camp" disabled>Лагерь разбойников</button>
+      </div>
       <button id="retryAssetsBtn" hidden>Повторить загрузку</button>
     </div>
   </div>
@@ -110,12 +119,12 @@
   </div>
 </div>
 
-<script src="assets/manifest.js?v=87"></script>
-<script src="js/core.js?v=87"></script>
-<script src="js/sim.js?v=87"></script>
-<script src="js/bot.js?v=87"></script>
-<script src="js/render.js?v=87"></script>
-<script src="js/ui.js?v=87"></script>
-<script src="js/main.js?v=87"></script>
+<script src="assets/manifest.js?v=89"></script>
+<script src="js/core.js?v=89"></script>
+<script src="js/sim.js?v=89"></script>
+<script src="js/bot.js?v=89"></script>
+<script src="js/render.js?v=89"></script>
+<script src="js/ui.js?v=89"></script>
+<script src="js/main.js?v=89"></script>
 </body>
 </html>

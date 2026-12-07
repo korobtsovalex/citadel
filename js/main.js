@@ -151,8 +151,134 @@ function loadOne(file){
   });
 }
 
+/* ================= УЧЕБНЫЕ МИССИИ (ТЗ-10) =================
+   Сценарий = обычный матч с урезанным/настроенным противником, списком целей
+   и заранее расставленными событиями. Цели проверяются missionTick() раз в
+   секунду; «Проиграно» — только по стандартному условию (донжон пал).
+   Все шаги — детерминированные константы времени, чтобы миссия была
+   повторяемой и тестируемой вне браузера. */
+const MISSIONS = {
+  drill: {
+    label:'Учебный лагерь', diff:'easy', waves:0, dragonOff:true,
+    goals:[
+      {id:'farm',  t:'Постройте Ферму на плодородной земле'},
+      {id:'barr',  t:'Постройте Казармы'},
+      {id:'army',  t:'Наймите 3 бойца'},
+      {id:'kill',  t:'Отбейте разведку противника (убейте 4)'},
+    ],
+    script:[
+      // волна разведки к базе игрока: easy-бот в остальном мирный (waves=0)
+      {t:45,  msg:'Разведка противника в пути — готовьте оборону', raid:4},
+      {t:150, msg:'Вторая волна разведки!', raid:5},
+    ],
+  },
+  hold: {
+    label:'Оборона: продержись 4 волны', diff:'normal', waves:4, dragonOff:true,
+    goals:[
+      {id:'survive', t:'Отбейте 4 осадные волны'},
+    ],
+    script:[
+      {t:40, msg:'Противник готовит первую волну — чините стены'},
+    ],
+  },
+  camp: {
+    label:'Разгромить лагерь разбойников', diff:'easy', waves:0, dragonOff:true,
+    goals:[
+      {id:'camp',  t:'Зачистите лагерь разбойников в центре карты'},
+      {id:'forge', t:'Постройте Кузницу'},
+    ],
+    script:[
+      {t:20, msg:'В центре карты — лагерь разбойников. Он платит добычей'},
+    ],
+  },
+};
+
+/* Настройка уже созданной G под миссию (без newGame — чтобы тесты собирали
+   поле сами). Возвращает объект миссии. */
+function applyMissionConfig(key){
+  const m=MISSIONS[key]; if(!m||!G) return null;
+  Game.mission={key, label:m.label, goals:m.goals.map(g=>({...g,done:false})),
+                script:m.script.slice(), done:{}, over:false, tickT:0};
+  G.bot.maxWaves=m.waves;          // 0 = без осадных волн (drill/camp)
+  G.bot.siegeFirst=1e9;            // бот не назначит волну сам — только waves через botSiegeTick
+  if(m.waves>0){ G.bot.siegeFirst=30; G.bot.waveGap=70; }   // «Оборона»: волны идут серией
+  if(m.dragonOff) G.dragonTimer=1e9;   // драконы вне учебных рамок
+  Game.sel=[]; Game.buildMode=null;
+  return Game.mission;
+}
+function startMission(key){
+  const m=MISSIONS[key]; if(!m) return;
+  newGame(m.diff);
+  const M=applyMissionConfig(key); if(!M) return;
+  missionShow();
+  missionRefreshPanel();
+  banner('МИССИЯ: '+m.label,'#c79bf2',5);
+}
+/* события сценария + проверка целей — раз в секунду игрового времени */
+function missionTick(dt){
+  const M=Game.mission; if(!M || !G || G.over || M.over) return;
+  M.tickT=(M.tickT||0)+dt;
+  if(M.tickT<1){ return; }
+  M.tickT-=1;
+  const now=G.time;
+  // 1. заранее заданные события
+  while(M.script.length && now>=M.script[0].t){
+    const ev=M.script.shift();
+    if(ev.msg) banner(ev.msg,'#ffb27a',4.5);
+    if(ev.raid){
+      // разведчики спавнятся у базы бота и маршируют attack-move к базе игрока
+      const k=b0(1); if(k){
+        for(let i=0;i<ev.raid;i++){
+          const u=addUnit(1,'archer',k.tx-2-((i%3)*1.2),k.ty-2-(i*1.4),k);
+          u.order={kind:'amove', tx:P0_BASE[0]+2, ty:P0_BASE[1]+2}; u.path=null; u.needsPath=true;
+        }
+      }
+    }
+  }
+  // 2. цели
+  for(const g of M.goals){
+    if(M.done[g.id]) continue;
+    if(missionGoalDone(g.id)){
+      M.done[g.id]=true; g.done=true;
+      banner('✓ '+g.t,'#8be08b',4);
+      if(missionProgress(M)===M.goals.length){   // все цели — победа сценария
+        M.over=true; G.over=true; G.winner=0;
+      }
+    }
+  }
+  missionRefreshPanel();
+}
+function missionProgress(M){ return M.goals.filter(g=>M.done[g.id]).length; }
+function missionGoalDone(id){
+  switch(id){
+    case 'farm':  return !!hasBuilt(0,'farm');
+    case 'barr':  return !!hasBuilt(0,'barracks');
+    case 'forge': return !!hasBuilt(0,'forge');
+    case 'army':  return armyCount(0)>=3;
+    case 'kill':  return G.stats[0].killed>=4;
+    case 'camp':  return !!(G.bandits && G.bandits.cleared);
+    // пережито 4 волны: четвёртая началась и ОТБИТА (фаза вернулась в 'none')
+    case 'survive': return G.siege.wave>=4 && G.siege.phase==='none';
+    default: return false;
+  }
+}
+/* HUD целей (левый верх, под topbar) */
+function missionShow(){ document.getElementById('missionPanel').classList.remove('hidden'); }
+function missionHide(){ document.getElementById('missionPanel').classList.add('hidden'); }
+let _msig='';
+function missionRefreshPanel(){
+  const M=Game.mission; const el=document.getElementById('missionPanel');
+  if(!M){ missionHide(); _msig=''; return; }
+  const sig=M.goals.map(g=>(M.done[g.id]?'1':'0')).join('');
+  if(sig===_msig && el.firstChild) return;   // без пересборки без изменений
+  _msig=sig;
+  el.innerHTML='<div class="mHead">'+M.label+'</div>'+
+    M.goals.map(g=>`<div class="mGoal${M.done[g.id]?' done':''}">${M.done[g.id]?'✓':'•'} ${g.t}</div>`).join('');
+}
+
 /* ---------- старт матча ---------- */
 function newGame(diff){
+  Game.mission=null;   // обычный бой — без сценарных целей
   Game.difficulty=diff;
   setMapSize(Game.mapSize||'medium');   // размер выбран на стартовом экране
   const map=genMap();
@@ -215,6 +341,7 @@ function frame(ts){
     simAccum+=dt*speedFactor();   // скорость ползунок: больше тиков в секунду реального времени
     let guard=0;
     while(simAccum>=TICK && guard++<40){ simTick(TICK); simAccum-=TICK; }
+    missionTick(dt*speedFactor());   // сценарные события/цели — игровым темпом
     if(G.over) onGameOver();
   }
   if(G) render();
@@ -314,7 +441,9 @@ function onGameOver(){
   document.getElementById('endTitle').textContent=win?'ПОБЕДА':'ПОРАЖЕНИЕ';
   document.getElementById('endTitle').style.color=win?'#8be08b':'#ff7a6b';
   const s=G.stats[0];
-  const ach = recordResults(win, s).map(a=>`<div style="${a.isNew?'color:#ffd77a':'color:#b8ad92'}">${a.label}</div>`).join('');
+  // учебные миссии не засчитываются в рекорды — иначе «лёгкий» сценарий
+  // обесценит быстрые победы в обычном матче
+  const ach = Game.mission?'' : recordResults(win, s).map(a=>`<div style="${a.isNew?'color:#ffd77a':'color:#b8ad92'}">${a.label}</div>`).join('');
   document.getElementById('endStats').innerHTML=
     `Время матча: <b>${fmtTime(G.time)}</b><br>`+
     `Построено зданий: <b>${s.built}</b><br>`+
@@ -821,8 +950,20 @@ function boot(){
   document.getElementById('restartBtn').onclick=()=>{
     document.getElementById('endScreen').classList.add('hidden');
     Game.paused=false; document.getElementById('pauseScreen').classList.add('hidden');
+    missionHide();
     document.getElementById('startScreen').classList.remove('hidden');
   };
+  // кнопки учебных миссий на стартовом экране
+  document.querySelectorAll('[data-mission]').forEach(b=>{
+    b.onclick=()=>{
+      if(b.disabled) return;
+      Game.sound && Game.sound.resume();
+      Game.sound && Game.sound.startMusic();
+      document.getElementById('startScreen').classList.add('hidden');
+      Game.paused=false; document.getElementById('pauseScreen').classList.add('hidden');
+      startMission(b.dataset.mission);
+    };
+  });
   // окно паузы
   document.getElementById('resumeBtn').onclick=()=>{ togglePause(false); };
   document.getElementById('quitBtn').onclick=()=>{
@@ -856,6 +997,7 @@ function boot(){
     }
     assetStatus.textContent='Графика загружена.';
     startBtn.disabled=false;
+    document.querySelectorAll('[data-mission]').forEach(b=>b.disabled=false);
     console.debug('[FIX] Загрузка спрайтов завершена',loaded);
   }
   retryBtn.onclick=preload;
