@@ -634,10 +634,22 @@ function applyHit(attType, owner, def, isRanged, from){
   // вражеской башни. Кулдаун смены 3с — анти-кайт: перекидывать охраны с лучника на
   // лучника каждые полсекунды не выйдет. Домой к лагерю их по-прежнему возвращает
   // правило «оторвался больше чем на 9 тайлов» (banditCampTick).
-  if(def.owner===2 && def.hp>0 && from && from.hp>0 && from.owner!==2 &&
+  if(def.owner===2 && def.hp>0 &&
      (def.order.kind==='guard'||def.order.kind==='attack') && (def._swCd||0)<=0 && (def._aggro||0)<=0){
-    def.order={kind:'attack', tid:from.id}; def.target=from;
-    def.path=null; def.needsPath=true; def._swCd=BANDIT_SWITCH_CD; def._aggro=0;
+    // Ответ прямому обидчику; splash-урон (снаряд без from, напр. катапульта) —
+    // ближайшему боевому юниту атакующего в 9 тайлах, иначе охрана «терпит» и не отвечает.
+    let src=(from && from.hp>0 && from.owner!==2) ? from : null;
+    if(!src && owner>=0 && owner!==2){
+      let bd=9*TILEPX;
+      for(const e of G.units){
+        if(e.owner!==owner||e.hp<=0||e.type==='peasant') continue;
+        const d=Math.hypot(e.x-def.x,e.y-def.y); if(d<bd){bd=d;src=e;}
+      }
+    }
+    if(src){
+      def.order={kind:'attack', tid:src.id}; def.target=src;
+      def.path=null; def.needsPath=true; def._swCd=BANDIT_SWITCH_CD; def._aggro=0;
+    }
   }
   if(def.hp<=0){
     // ВЕТЕРАНСТВО: боевой юнит, убивший вражеского юнита, получает очко.
@@ -1048,7 +1060,9 @@ function banditCampTick(dt){
       const t=u.target;
       const lost=!t||t.hp<=0||(!G.unitsById[t.id]&&!G.buildingsById[t.id]);
       const px=u._post?u._post[0]:b.tx, py=u._post?u._post[1]:b.ty;
-      const drift=Math.hypot(u.x-px,u.y-py);
+      // пост хранится в ТАЙЛАХ, координаты юнита — в пикселях: сравниваем в пикселях
+      const pc=tileToPx(px,py);
+      const drift=Math.hypot(u.x-pc.x,u.y-pc.y);
       if(lost||drift>9*TILEPX){
         u.order={kind:'guard', hx:px, hy:py, radius:(def.range>0?5:2.5)};
         u.target=null; u.path=null; u.needsPath=true; u._aggro=4;

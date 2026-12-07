@@ -64,6 +64,29 @@ destroyEntity(tw,null);
 for(let i=0;i<30*2;i++) banditCampTick(1/30);
 r.push((g.order.kind==='guard'?'PASS':'FAIL:'+g.order.kind)+'  6 attacker dead -> back to post');
 
+/* 5b. ЖИВОЙ прогон: ответ не должен «сбрасываться» на guard каждый кадр.
+       Регрессия: drift считался пиксели-против-тайлов и охрана мгновенно
+       убегала домой, никогда не дерясь. Ставим лучника в 7 тайлах, стреляем —
+       охрана должна ДОГНАТЬ (в пределах 9 тайлов от поста), а не вернуться. */
+clean();
+G.bot.timer=1e9; G.dragonTimer=1e9;   // фон глушим: иначе ИИ-юниты отвлекают охрану
+{ const g2=guards()[0], t=pxToTile(g2.x,g2.y);
+  const a=addUnit(0,'archer',t.x+7,t.y,null);
+  applyHit('archer',0,g2,true,a);
+  let reached=false;
+  for(let i=0;i<30*14;i++){ simTick(1/30);
+    if(a.hp<=0||g2.hp<=0||!a.hp&&!g2.hp) break;
+    if(Math.hypot(g2.x-a.x,g2.y-a.y)<1.6*TILEPX){ reached=true; break; } }
+  r.push((reached?'PASS':'FAIL:order='+g2.order.kind+' ghp='+g2.hp.toFixed(0)+' ahp='+a.hp.toFixed(0))+'  6b live chase reaches distant shooter'); }
+
+/* 5c. splash-урон без from (катапультный камень) — охрана отвечает
+       ближайшему боевому юниту стрелявшего в 9 тайлах */
+clean();
+{ const g3=guards()[0], t=pxToTile(g3.x,g3.y);
+  const thrower=addUnit(0,'catapult',t.x+2,t.y+2,null);
+  applyHit('catapult',0,g3,true,undefined);
+  r.push((g3.order.kind==='attack'&&g3.target===thrower?'PASS':'FAIL:'+g3.order.kind+' tgt='+(g3.target&&g3.target.type))+'  6c splash (no from) -> nearest attacker'); }
+
 /* 6. без провокации у лагеря тихо: разбойники сидят на постах */
 clean();
 for(let i=0;i<30*10;i++) simTick(1/30);
