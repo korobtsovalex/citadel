@@ -191,6 +191,15 @@ const MISSIONS = {
       {t:20, msg:'В центре карты — лагерь разбойников. Он платит добычей'},
     ],
   },
+  holdHard: {   // вызов с отдельным рекордом: 5 волн на сложном боте
+    label:'Вызов: 5 волн на сложном', diff:'hard', waves:5, dragonOff:true, record:true,
+    goals:[
+      {id:'survive5', t:'Отбейте 5 осадных волн сложного противника'},
+    ],
+    script:[
+      {t:30, msg:'Сложный противник наступает — продержись 5 волн'},
+    ],
+  },
 };
 
 /* Настройка уже созданной G под миссию (без newGame — чтобы тесты собирали
@@ -202,6 +211,8 @@ function applyMissionConfig(key){
   G.bot.maxWaves=m.waves;          // 0 = без осадных волн (drill/camp)
   G.bot.siegeFirst=1e9;            // бот не назначит волну сам — только waves через botSiegeTick
   if(m.waves>0){ G.bot.siegeFirst=30; G.bot.waveGap=70; }   // «Оборона»: волны идут серией
+  // волновой миссии нечего ждать ночи («Рывок» иначе замолчит) — волны идут днём
+  if(m.waves>0) G.bot.nightRaid=false;
   if(m.dragonOff) G.dragonTimer=1e9;   // драконы вне учебных рамок
   Game.sel=[]; Game.buildMode=null;
   return Game.mission;
@@ -257,8 +268,9 @@ function missionGoalDone(id){
     case 'army':  return armyCount(0)>=3;
     case 'kill':  return G.stats[0].killed>=4;
     case 'camp':  return !!(G.bandits && G.bandits.cleared);
-    // пережито 4 волны: четвёртая началась и ОТБИТА (фаза вернулась в 'none')
-    case 'survive': return G.siege.wave>=4 && G.siege.phase==='none';
+    // пережито N волн (id 'survive'=4, 'survive5'=5): N-я началась и ОТБИТА (фаза none)
+    case 'survive':  return G.siege.wave>=4 && G.siege.phase==='none';
+    case 'survive5': return G.siege.wave>=5 && G.siege.phase==='none';
     default: return false;
   }
 }
@@ -369,11 +381,29 @@ function handleKeys(dt){
    «без потерь» — самый быстрый выигрыш с 0 потерь; «волны» — сколько осадных
    волн бота дожил матч. Обновляются только валидным финалом (победа/поражение). */
 const Records = {
-  data:{ fastWin:{easy:null,normal:null,hard:null}, flawless:null, waves:0 },
+  data:{ fastWin:{easy:null,normal:null,hard:null}, flawless:null, waves:0, holdHard:null },
   load(){ try{ const raw=localStorage.getItem('castle.records'); if(raw){ const d=JSON.parse(raw);
       Object.assign(this.data,d); this.data.fastWin=Object.assign({easy:null,normal:null,hard:null},d.fastWin); } }catch(e){} },
   save(){ try{ localStorage.setItem('castle.records', JSON.stringify(this.data)); }catch(e){} },
 };
+/* Рекорд вызова (миссия с flag record): лучшее время прохождения. Победа,
+   пришедшая от ВСЕХ целей миссии, пишет его; поражение показывает лучший. */
+function recordMissionTime(M, completed){
+  const out=[]; const R=Records.data;
+  if(!M||!(M.key in R)) return out;
+  if(completed){   // цель миссии выполнена (а не «просто снесли донжон»)
+    const cur=R[M.key];
+    if(cur==null || G.time<cur){ R[M.key]=Math.floor(G.time);
+      out.push({label:'🏆 Вызов пройден за '+fmtTime(G.time)+' — новый рекорд!', isNew:true}); }
+    else out.push({label:'🏆 Пройдено за '+fmtTime(G.time)+' · рекорд '+fmtTime(cur), isNew:false});
+  } else if(G.winner!==0 && R[M.key]!=null){   // поражение — напоминаем лучший результат
+    out.push({label:'🏆 Рекорд вызова: '+fmtTime(R[M.key]), isNew:false});
+  } else if(G.winner===0){   // донжон снесли раньше, чем отбили все волны
+    out.push({label:'🏆 Донжон пал — но все волны не отбиты, рекорд не засчитан', isNew:false});
+  }
+  Records.save();
+  return out;
+}
 // возвращает списокAchievements {label, isNew} для экрана конца
 function recordResults(win, s){
   const out=[]; const R=Records.data;
@@ -440,9 +470,12 @@ function onGameOver(){
   document.getElementById('endTitle').textContent=win?'ПОБЕДА':'ПОРАЖЕНИЕ';
   document.getElementById('endTitle').style.color=win?'#8be08b':'#ff7a6b';
   const s=G.stats[0];
-  // учебные миссии не засчитываются в рекорды — иначе «лёгкий» сценарий
-  // обесценит быстрые победы в обычном матче
-  const ach = Game.mission?'' : recordResults(win, s).map(a=>`<div style="${a.isNew?'color:#ffd77a':'color:#b8ad92'}">${a.label}</div>`).join('');
+  // учебные миссии не идут в общие рекорды матча (обесценили бы «быструю
+  // победу»); миссии с флагом record пишут собственный рекорд прохождения
+  const achList = Game.mission
+    ? (MISSIONS[Game.mission.key]&&MISSIONS[Game.mission.key].record ? recordMissionTime(Game.mission, Game.mission.over) : [])
+    : recordResults(win, s);
+  const ach = achList.map(a=>`<div style="${a.isNew?'color:#ffd77a':'color:#b8ad92'}">${a.label}</div>`).join('');
   document.getElementById('endStats').innerHTML=
     `Время матча: <b>${fmtTime(G.time)}</b><br>`+
     `Построено зданий: <b>${s.built}</b><br>`+

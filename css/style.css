@@ -129,6 +129,8 @@ html,body { width:100%; height:100%; overflow:hidden; background:#101418; font-f
 #missionPanel .mHead { color:#c79bf2; font-weight:bold; letter-spacing:.5px; margin-bottom:4px; }
 #missionPanel .mGoal.done { color:#8be08b; text-decoration:line-through; opacity:.75; }
 #missionRow .missionBtn { font-size:13px; padding:5px 10px; }
+/* вызов — акцентная рамка: это не обучение, а испытание с рекордом */
+#challengeRow .missionBtn.challenge { border-color:#b0763a; color:#ffd77a; }
 .panelBox .sub { color:#cbbe9f; margin-bottom:18px; }
 .diffRow { display:flex; gap:10px; justify-content:center; margin-bottom:18px; }
 .diffBtn {

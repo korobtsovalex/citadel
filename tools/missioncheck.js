@@ -84,6 +84,30 @@ freshG(); Game.mission=null;
 { missionTick(5);
   r.push((G.over===false?'PASS':'FAIL:no-mission over')+'  20 no mission -> tick no-op'); }
 
+/* 21. Вызов «5 волн на сложном»: цель survive5, рекорд пишется только при полном прохождении */
+freshG(); applyMissionConfig('holdHard');
+{ r.push((MISSIONS.holdHard && MISSIONS.holdHard.diff==='hard' && MISSIONS.holdHard.record===true?'PASS':'FAIL:def')+'  21 holdHard is hard+record');
+  r.push((G.bot.nightRaid===false?'PASS':'FAIL:nightgate on')+'  22 wave mission ignores night-gate');
+  r.push((missionGoalDone('survive5')===false?'PASS':'FAIL:early')+'  23 survive5 false at 0 waves');
+  G.siege.wave=4; G.siege.phase='none';
+  r.push((missionGoalDone('survive5')===false?'PASS':'FAIL:4 waves')+'  24 survive5 still false at 4 waves');
+  G.siege.wave=5; G.siege.phase='assault';
+  r.push((missionGoalDone('survive5')===false?'PASS':'FAIL:still fighting')+'  25 survive5 false while 5th assaulting');
+  G.siege.phase='none';
+  const M=Game.mission; missionTick(2);
+  r.push((G.over===true && G.winner===0 && M.over===true?'PASS':'FAIL:win over='+G.over+' m='+M.over)+'  26 all 5 waves repelled -> win');
+  // рекорд: первая победа пишется, более поздняя — не перезаписывает лучшее
+  const tWin=Math.floor(G.time);
+  const a1=recordMissionTime(M, true);
+  r.push((Records.data.holdHard===tWin && a1.some(x=>x.isNew)?'PASS':'FAIL:'+JSON.stringify(a1)+' v='+Records.data.holdHard)+'  27 first clear sets record');
+  G.time=tWin+300;
+  const a2=recordMissionTime(M, true);
+  r.push((Records.data.holdHard===tWin && a2.some(x=>!x.isNew)?'PASS':'FAIL:overwrote v='+Records.data.holdHard)+'  28 slower clear keeps best');
+  // поражение напоминает рекорд, но не пишет его
+  G.winner=1;
+  const a3=recordMissionTime(M, false);
+  r.push((Records.data.holdHard===tWin && a3.some(x=>/Рекорд вызова/.test(x.label))?'PASS':'FAIL:loss rec')+'  29 loss shows record, does not write'); }
+
 console.log(r.join('\\n'));
 if(r.filter(x=>x.startsWith('FAIL')).length) process.exit(1);
 `;
