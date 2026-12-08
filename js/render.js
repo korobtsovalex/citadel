@@ -443,6 +443,19 @@ function drawBuilding(ctx,b,vis){
     ctx.fillStyle=fr>0.5?'#7de07d':fr>0.25?'#ffd35e':'#ff6b5e';
     ctx.fillRect(baseX-w*0.32, baseY-w*(b.type==='keep'?0.86:0.5)-14, w*0.64*fr, 5);
   }
+  // рабочие места (ферма): точки над зданием — пусто=тёмный контур, занят=зелёная.
+  // Пустая ферма без подписи выглядела сломанной; теперь видно «некем пахать». (Ф-12)
+  if(b.built && BUILD[b.type].workers){
+    const wm=BUILD[b.type].workers, wn=freeWorkersAt(b);
+    const topY=baseY-w*0.5-14-(b.hp<b.maxHp?8:0);
+    for(let i=0;i<wm;i++){
+      const px=baseX-(wm-1)*4+i*8;
+      ctx.beginPath(); ctx.arc(px, topY, 2.8, 0, Math.PI*2);
+      if(i<wn){ ctx.fillStyle='#7de07d'; ctx.fill(); }
+      else { ctx.fillStyle='rgba(0,0,0,.35)'; ctx.fill(); }
+      ctx.strokeStyle=wn?'rgba(0,0,0,.5)':'#ffcf5e'; ctx.lineWidth=wn?1:1.4; ctx.stroke();
+    }
+  }
   // уровни усиления башни/канонирки: точки над зданием (не при полном HP — там бар)
   if(b.up>0 && (b.type==='tower'||b.type==='cannon')){
     const topY=baseY-w*(0.5)-14-(b.hp<b.maxHp?8:0);

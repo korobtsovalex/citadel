@@ -91,7 +91,8 @@ function buildBottombar(){
   const repSig=b0?[Math.ceil((b0.maxHp-b0.hp)/b0.maxHp*100)].concat(['w','s','i','f'].map(k=>{const c=repairCostOf(b0);return c[k]?((G.players[0].res[k]*100/c[k])|0):'-';})).join(','):'';
   // «Привлечь крестьянина»: появляется при >=10; доступность — еда/жильё
   const recrSig=b0&&b0.type==='keep'?(peasantCount(0)>=AUTO_PEASANT_CAP?1:0)+'_'+(canRecruitPeasant(0)?1:0):'';
-  const csig=allB?[b0.id,b0.type,b0.rot|0,b0.open?1:0,towerGarrison(b0),garrisonCap(b0),b0.hp<b0.maxHp?1:0,canT,upSig,repSig,recrSig,Math.ceil(b0.upT||0),G.players[0].trainQ.filter(q=>q.src===b0.id).length].join('|'):'';
+  const workSig=b0&&BUILD[b0.type]&&BUILD[b0.type].workers?freeWorkersAt(b0):'';   // индикатор рабочих (Ф-12)
+  const csig=allB?[b0.id,b0.type,b0.rot|0,b0.open?1:0,towerGarrison(b0),garrisonCap(b0),b0.hp<b0.maxHp?1:0,canT,upSig,repSig,recrSig,Math.ceil(b0.upT||0),workSig,G.players[0].trainQ.filter(q=>q.src===b0.id).length].join('|'):'';
   if(ctxEl.dataset.sig===csig){
     // только подкручиваем изменчивый текст «несут: N», не трогая сами кнопки
     if(b0&&BUILD[b0.type].dropFor){
@@ -118,6 +119,13 @@ function buildBottombar(){
     // Лагерь: поясняем зону лечения прямо в контекстной панели
     if(b.type==='camp'){
       addInfo(`<span style="color:#1d6e2c">Лечит своих в ${CAMP_R} клетках (+${CAMP_REGEN} HP/с)</span>`);
+    }
+    // Здания с рабочими местами (Ф-12): видно «2/2» или «ждёт рабочих» —
+    // раньше молчащая ферма выглядела сломанной, хотя просто не кем было работать
+    if(BUILD[b.type].workers){
+      const wn=freeWorkersAt(b), wm=BUILD[b.type].workers;
+      addInfo(wn?`<span style="color:#1d6e2c">Рабочие: ${wn}/${wm}</span>`
+                :`<span style="color:#a35c00">Рабочие: 0/${wm} — нужен крестьянин</span>`);
     }
     // пункты сдачи: показать, сколько живых тайлов вокруг есть на подходе
     if(BUILD[b.type].dropFor){
