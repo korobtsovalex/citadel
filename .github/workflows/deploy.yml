@@ -69,6 +69,7 @@ jobs:
           node tools/mediccheck.js
           node tools/gatherecocheck.js
           node tools/assaultspreadcheck.js
+          node tools/survivalcheck.js
           node tools/collisioncheck.js
           node tools/depositstest.js
           node tools/objectivescheck.js

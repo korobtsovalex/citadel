@@ -415,6 +415,11 @@ function canPlace(pid,type,tx,ty){
   return true;
 }
 function tryPlace(pid,type,tx,ty){
+  // «Выживание»: добыча ресурсов закрыта — экономические добытчики не строятся
+  if(G.noGather && pid===0 && (type==='farm'||type==='sawmill'||type==='quarry'||type==='ironsite')){
+    const p=tileToPx(tx,ty); floaty(p.x,p.y-40,'Добыча закрыта: ресурсы — за круги','#ff9b9b');
+    return null;
+  }
   if(!canPlace(pid,type,tx,ty) || !canAfford(pid,BUILD[type].cost)) return null;
   payCost(pid,BUILD[type].cost);
   const b=addBuilding(pid,type,tx,ty);
@@ -1081,6 +1086,10 @@ function assignWorker(u){
   }
   u.carry=null;
   if(best){ u.jobB=best.id; u.order={kind:'work'}; }
+  else if(G.noGather && u.owner===0){
+    // «Выживание»: рубить/копать запрещено — крестьяне строят и чинят, но не добывают
+    u.jobB=null; u.order={kind:'idle'};
+  }
   else {
     // мест на фермах нет — идти рубить/копать (лес доступен всегда, камень/железо — если есть шахта)
     const gj=findGatherJob(u);

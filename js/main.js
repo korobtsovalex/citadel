@@ -332,6 +332,12 @@ function missionHide(){ document.getElementById('missionPanel').classList.add('h
 let _msig='';
 function missionRefreshPanel(){
   const M=Game.mission; const el=document.getElementById('missionPanel');
+  if(Game.surv && G){   // режим «Выживание»: своя панель вместо целей сценария
+    const S=Game.surv;
+    const sig=S.round+'|'+S.score+'|'+(S.phase==='prep'?Math.ceil(S.timer):'x');
+    if(sig!==_msig || !el.firstChild){ _msig=sig; el.innerHTML=survivalPanel(S); el.classList.remove('hidden'); }
+    return;
+  }
   if(!M){ missionHide(); _msig=''; return; }
   const sig=M.goals.map(g=>(M.done[g.id]?'1':'0')).join('');
   if(sig===_msig && el.firstChild) return;   // без пересборки без изменений
@@ -340,9 +346,152 @@ function missionRefreshPanel(){
     M.goals.map(g=>`<div class="mGoal${M.done[g.id]?' done':''}">${M.done[g.id]?'✓':'•'} ${g.t}</div>`).join('');
 }
 
+/* ================= РЕЖИМ «ВЫЖИВАНИЕ: волны» =================
+   Одна Цитадель, добыча ресурсов ЗАКРЫТА (G.noGather): стартовый набор +
+   подачка после каждого отбитого раунда. Через 3 минуты — первая волна
+   противника (юнит-волна без его экономики); после разгрома — передышка 60с,
+   ресурсы и отряд, волна сильнее (бюджет ~6+3.2·N). Поражение — только когда
+   падает наша Цитадель. Очки за раунд: 100·N + бонус малых потерь (≤+50) +
+   бонус быстрого боя (≤+180). Рекорд — Records.data.survival.
+   Тестируется вне браузера: tools/survivalcheck.js. */
+const SURV = {
+  PREP_FIRST:180, PREP:60,
+  START:{w:300,s:200,i:120,f:400},
+  grant(r){ return {w:80+15*r, s:50+10*r, i:25+7*r, f:120+20*r}; },
+  grantPts(r){ return Math.min(9, Math.round(2+0.8*r)); },   // «подкрепление» в найм-очках (копейщик=1)
+  waveBudget(r){ return 6+r*3.2; },
+};
+/* Состав волны по номеру раунда: катапульты с р5, таран с р6, мечники с р3,
+   лекарь с р7 — детерминированный масштаб с разбросом состава. */
+function survivalWaveComp(r){
+  const out=[]; let left=SURV.waveBudget(r);
+  const maxCat=r>=5?1+Math.floor((r-5)/3):0, maxRam=r>=6?1:0, maxMed=r>=7?1:0;
+  let nCat=0,nRam=0,nMed=0, guard=0;
+  while(left>=1 && guard++<200){
+    const roll=Math.random();
+    if(nCat<maxCat && roll<0.15 && left>=3.2){ out.push('catapult'); nCat++; left-=3.2; }
+    else if(nRam<maxRam && roll<0.27 && left>=3){ out.push('ram'); nRam++; left-=3; }
+    else if(nMed<maxMed && roll<0.34 && left>=1.5 && out.length>=4){ out.push('medic'); nMed++; left-=1.5; }
+    else if(r>=3 && roll<0.55 && left>=2){ out.push('swordsman'); left-=2; }
+    else if(r>=2 && roll<0.8 && left>=1.2){ out.push('archer'); left-=1.2; }
+    else { out.push('spearman'); left-=1; }
+  }
+  return out;
+}
+/* Подкрепление игроку: жетоны -> юниты (копейщик 1, лучник 1.2, мечник 2 с р3) */
+function survivalGrantComp(pts,r){
+  const out=[]; let left=pts, guard=0;
+  while(left>=1 && guard++<50){
+    const roll=Math.random();
+    if(r>=3 && left>=2 && roll<0.3){ out.push('swordsman'); left-=2; }
+    else if(left>=1.2 && roll<0.6){ out.push('archer'); left-=1.2; }
+    else { out.push('spearman'); left-=1; }
+  }
+  return out;
+}
+
+/* Запуск «Выживания»: обычный матч, но у противника НЕ остаётся экономики —
+   только волны. Убираем его донжон/крестьян/нейтралов, ставим флаги режима. */
+function startSurvival(){
+  newGame('normal');
+  // противник — только волны: его донжон, крестьяне и мысли прочь.
+  // донжон бота снимаем ВРУЧНУЮ (destroyEntity для keep поднял бы G.over=победа)
+  if(G.keep1){ const k=G.keep1; clearBuildingTiles(k);
+    G.buildings=G.buildings.filter(b=>b!==k); delete G.buildingsById[k.id];
+    G.players[1].popMax=Math.max(0,G.players[1].popMax-BUILD.keep.pop);
+    G.pathVer=(G.pathVer||0)+1; G.keep1=null; }
+  // чистим юнитов обоих стартов (newGame раздал по 5 крестьянам): removal БЕЗ
+  // destroyEntity — не портим статистику потерь «несостоявшихся» людей
+  for(const u of G.units.slice()) if(u.owner===0||u.owner===1){ G.units.splice(G.units.indexOf(u),1); delete G.unitsById[u.id]; }
+  // нейтралы карты не нужны: добыча режима запрещена
+  G.ruins.length=0; G.bandits=null; G.treasures.length=0;
+  G.dragonTimer=1e9;
+  G.survMode=true;   // updateBot молчит — команды волнам даёт survivalTick
+  botApplyDifficulty('normal'); G.bot.timer=1e9; G.bot.scoutTimer=1e9; G.bot.maxWaves=0;
+  // добыча закрыта (sim.js проверяет G.noGather в ветках tryPlace/assignWorker)
+  G.noGather=true;
+  const p=G.players[0];
+  p.res={w:SURV.START.w,s:SURV.START.s,i:SURV.START.i,f:SURV.START.f};
+  p.peasantTimer=1e9;                       // авто-крестьяне не льются: люди — тоже подачка
+  // стартовый гарнизон: 3 крестьянина (стройка/ремонт) — бойцы придут подачками
+  for(let i=0;i<3;i++){ const u=addUnit(0,'peasant',P0_BASE[0]+3+rnd(0,1.4),P0_BASE[1]+3+rnd(0,1.4),G.keep0); assignWorker(u); }
+  G._surv={round:0, phase:'prep', timer:SURV.PREP_FIRST, score:0, waveIds:[], waveStart:0, lostAtStart:0};
+  Game.surv=G._surv;
+  Game.mission=null;
+  missionShow(); missionRefreshPanel();
+  banner('ВЫЖИВАНИЕ: круги боёв. Круг 1 через 3:00 — укрепляйся!','#c79bf2',6);
+}
+/* Волна r: спавн у вражеской базы, марш attack-move к нашей. */
+function survivalSpawnWave(r){
+  const S=G._surv; const comp=survivalWaveComp(r);
+  S.waveIds=[]; S.waveStart=G.time; S.lostAtStart=G.stats[0].lost; S.phase='wave';
+  G.players[1].res.f=9999;   // волна не должна голодать: famine резал бы её скорость/реген
+  let i=0;
+  for(const t of comp){
+    const u=addUnit(1,t,P1_BASE[0]-1-((i%4)*1.1),P1_BASE[1]-1-((i/4)|0)*1.1,null);
+    u.order={kind:'amove', tx:P0_BASE[0]+1, ty:P0_BASE[1]+1}; u.path=null; u.needsPath=true;
+    S.waveIds.push(u.id); i++;
+  }
+  banner('КРУГ '+r+': наступает '+comp.length+' отрядов!','#ff5949',5);
+  if(Game.sound){ Game.sound.horn(); }
+}
+/* Очки раунда: база 100·N + за малые потери (≤50) + за быстрый бой (≤180). */
+function survivalRoundScore(r, lost, dur){
+  let s=100*r;
+  s+=Math.round(50*clamp(1-lost/8,0,1));
+  s+=Math.round(180*clamp(1-dur/120,0,1));
+  return s;
+}
+function survivalTick(dt){
+  const S=G._surv; if(!S || !G || G.over) return;
+  if(S.phase==='prep'){
+    S.timer-=dt;
+    if(S.timer<=10 && !S.warned){ S.warned=true; banner('Через 10 секунд — круг '+(S.round+1)+'!','#ffb27a',4); if(Game.sound) Game.sound.bell(); }
+    if(S.timer<=0){ S.warned=false; survivalSpawnWave(S.round+1); }
+    missionRefreshPanel();
+    return;
+  }
+  if(S.phase==='wave'){
+    const alive=S.waveIds.filter(id=>{ const u=G.unitsById[id]; return u&&u.hp>0; });
+    if(!alive.length){
+      S.round++;
+      const dur=G.time-S.waveStart, lost=G.stats[0].lost-S.lostAtStart;
+      const pts=survivalRoundScore(S.round, lost, dur);
+      S.score+=pts;
+      banner('КРУГ '+S.round+' ОТБИТ! +'+pts+' очков · потери '+lost,'#8be08b',5);
+      if(Game.sound) Game.sound.fanfare();
+      // подачка: ресурсы + отряд (жетоны найма)
+      const g=SURV.grant(S.round);
+      for(const k in g) addResource(0,k,g[k]);
+      const gc=survivalGrantComp(SURV.grantPts(S.round),S.round);
+      for(let i=0;i<gc.length;i++){
+        const u=addUnit(0,gc[i],P0_BASE[0]+3+(i%3)*0.7,P0_BASE[1]+4+((i/3)|0)*0.7,G.keep0);
+        u.order={kind:'hold', tx:P0_BASE[0]+3, ty:P0_BASE[1]+4}; u.path=null; u.needsPath=true;
+      }
+      floaty(buildingCenter(G.keep0).x, buildingCenter(G.keep0).y-40,
+             '+'+g.w+'🪵 +'+g.s+'🪨 +'+g.i+'⛏ +'+g.f+'🍞','#b6ff9b');
+      S.phase='prep'; S.timer=SURV.PREP;
+    }
+    missionRefreshPanel();
+  }
+}
+/* Панель целей в режиме выживания: круг, таймер/бой, очки, рекорд. */
+function survivalPanel(M){
+  const S=Game.surv;
+  const best=Records.data.survival;
+  const st = S.phase==='prep'
+    ? 'Круг '+(S.round+1)+' через <b>'+fmtTime(S.timer)+'</b>'
+    : '<b>БОЙ — круг '+S.round+'</b>';
+  return '<div class="mHead">Выживание</div>'+
+    '<div class="mGoal">'+st+'</div>'+
+    '<div class="mGoal">Отбито кругов: <b>'+S.round+'</b></div>'+
+    '<div class="mGoal">Очки: <b>'+S.score+'</b>'+(best?' · рекорд <b>'+best.score+'</b>':'')+'</div>';
+}
+
 /* ---------- старт матча ---------- */
 function newGame(diff){
   Game.mission=null;   // обычный бой — без сценарных целей
+  Game.surv=null;      // и без режима «Выживание» (ставит startSurvival)
   Game.difficulty=diff;
   setMapSize(Game.mapSize||'medium');   // размер выбран на стартовом экране
   const map=genMap();
@@ -407,6 +556,7 @@ function frame(ts){
     let guard=0;
     while(simAccum>=TICK && guard++<40){ simTick(TICK); simAccum-=TICK; }
     missionTick(dt*speedFactor());   // сценарные события/цели — игровым темпом
+    if(Game.surv) survivalTick(dt*speedFactor());   // режим «Выживание» — круги боёв
     if(G.over) onGameOver();
   }
   // после конца матча simTick стоит — анимация падения Донжона доигрывается сырым dt
@@ -437,7 +587,7 @@ function handleKeys(dt){
    «без потерь» — самый быстрый выигрыш с 0 потерь; «волны» — сколько осадных
    волн бота дожил матч. Обновляются только валидным финалом (победа/поражение). */
 const Records = {
-  data:{ fastWin:{easy:null,normal:null,hard:null}, flawless:null, waves:0, holdHard:null, ach:{} },
+  data:{ fastWin:{easy:null,normal:null,hard:null}, flawless:null, waves:0, holdHard:null, ach:{}, survival:{score:0,rounds:0} },
   load(){ try{ const raw=localStorage.getItem('castle.records'); if(raw){ const d=JSON.parse(raw);
       Object.assign(this.data,d); this.data.fastWin=Object.assign({easy:null,normal:null,hard:null},d.fastWin); } }catch(e){} },
   save(){ try{ localStorage.setItem('castle.records', JSON.stringify(this.data)); }catch(e){} },
@@ -564,6 +714,24 @@ function onGameOver(){
   document.getElementById('endTitle').textContent=win?'ПОБЕДА':'ПОРАЖЕНИЕ';
   document.getElementById('endTitle').style.color=win?'#8be08b':'#ff7a6b';
   const s=G.stats[0];
+  // «Выживание»: своя сводка (круги/очки/рекорд) — общие рекорды матча не трогаем
+  if(Game.surv){
+    const S=Game.surv;
+    const prev=Records.data.survival||{score:0,rounds:0};   // прежний рекорд — до записи нового
+    const isBest=S.score>prev.score;
+    if(isBest) Records.data.survival={score:S.score, rounds:S.round};
+    document.getElementById('endTitle').textContent='КРЕПОСТЬ ПАЛА';
+    document.getElementById('endStats').innerHTML=
+      `Отбито кругов: <b>${S.round}</b><br>`+
+      `Очки: <b>${S.score}</b>`+(isBest?' <span style="color:#ffd77a">— новый рекорд!</span>':'')+'<br>'+
+      `Уничтожено врагов: <b>${s.killed}</b> · потери: <b>${s.lost}</b>`+
+      `<div style="margin-top:10px;border-top:1px solid rgba(255,215,122,.35);padding-top:8px">Рекорд: <b>${isBest?S.score:prev.score}</b> очк. (${isBest?S.round:prev.rounds} круг.)</div>`;
+    Records.save();
+    if(isBest && Game.sound) Game.sound.fanfare();
+    drawEndGraph();
+    document.getElementById('endScreen').classList.remove('hidden');
+    return;
+  }
   // учебные миссии не идут в общие рекорды матча (обесценили бы «быструю
   // победу»); миссии с флагом record пишут собственный рекорд прохождения
   let achList = Game.mission
@@ -1076,7 +1244,8 @@ function boot(){
       Game.sound && Game.sound.startMusic();
       document.getElementById('startScreen').classList.add('hidden');
       Game.paused=false; document.getElementById('pauseScreen').classList.add('hidden');
-      startMission(b.dataset.mission);
+      if(b.dataset.mission==='survival') startSurvival();
+      else startMission(b.dataset.mission);
     };
   });
   // окно паузы

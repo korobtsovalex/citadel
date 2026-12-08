@@ -580,6 +580,7 @@ function botControl(){
 
 function updateBot(dt){
   if(!G || G.over) return;
+  if(G.survMode) return;   // «Выживание»: экономики и осадного ИИ нет — волнами командует survivalTick
   G.bot.timer-=dt;
   botScoutTick(dt);
   botSiegeTick(dt);
