@@ -9,6 +9,7 @@ const BUILD_TABS = {
 const TRAINABLE = {
   barracks:['spearman','archer','swordsman'],
   siege:['ram','catapult'],
+  camp:['medic'],
 };
 
 function fmtResCost(cost){
@@ -28,7 +29,9 @@ function buildTopbar(){
   setText('rIron', Math.floor(p.res.i));
   setText('rFood', Math.floor(p.res.f));
   const pop=totalSouls(0);
-  setText('rPop', pop+'/'+G.players[0].popMax);
+  // снабжение армии (очки найма): воины «весят» по-разному, лимит растёт со
+  // временем и с открытых сундуков — индикатор рядом с населением
+  setText('rPop', pop+'/'+G.players[0].popMax+'  ⚔'+armySupply(0)+'/'+supplyCap(0));
   const t=Math.floor(G.time);
   // значок ночи: 🔆 день → 🌙 полночь (плавно по cycle) + погода поля
   const nk=nightFactor();

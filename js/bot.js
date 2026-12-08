@@ -75,7 +75,7 @@ function enemiesOnBotHalf(){
 }
 
 function botKeepHpFrac(){ const k=b0(1); return k? k.hp/k.maxHp : 0; }
-function botArmy(){ const a=[]; for(const u of G.units) if(u.owner===1&&!UNIT[u.type].worker) a.push(u); return a; }
+function botArmy(){ const a=[]; for(const u of G.units) if(u.owner===1&&!UNIT[u.type].worker&&!UNIT[u.type].healer) a.push(u); return a; }
 function botCountType(t){ let n=0; for(const u of G.units) if(u.owner===1&&u.type===t) n++; for(const q of G.players[1].trainQ) if(q.type===t) n++; return n; }
 function botHasBuilt(type){ return !!hasBuilt(1,type); }
 
@@ -422,6 +422,9 @@ function botThinkEcon(){
   // а лагерь строится 20с — натыкали бы полдюжины.
   const siegeAny=G.buildings.some(b=>b.owner===1&&b.type==='siege');
   if(G.bot.buildSiege && !siegeAny && botHasBuilt('barracks')){ if(botBuildOrTrain('siege')) return true; }
+  // Медпалатка (Лагерь): открывает Лекаря — пассивный реген раненым + полевой целитель.
+  const campAny=G.buildings.some(b=>b.owner===1&&b.type==='camp');
+  if(!campAny && botHasBuilt('barracks') && p.res.w>=60 && p.res.s>=20){ if(botBuildOrTrain('camp')) return true; }
   // «Черепаха»/«Жадина» крепят периметр ЗАРАНЕЕ (прежний бот латает стены лишь после пролома)
   if(b.wantWalls && countBuilt(1,'wall')<6 && p.res.s>=20 && p.res.w>=10){ if(botBuildOrTrain('wall')) return true; }
   // склад при заполнении
@@ -486,6 +489,8 @@ function botThinkDefense(){
     if(trainStart(1,'archer')) return true;
   }
   if(trainStart(1,'swordsman')) return true;
+  // лекарь: армия из 3+ бойцов с медпалаткой — один целитель на поле продлевает жизнь отряду
+  if(botHasBuilt('camp') && botArmy().length>=3 && botCountType('medic')<2 && trainStart(1,'medic')) return true;
   if(!mix || mix.spear<=(mix.archer||0)){ if(trainStart(1,'spearman')) return true; }
   // подкрепление экономики обороны: башня у донжона (лимит — из личности)
   if(countBuilt(1,'tower')<(G.bot.towers||2) && p.res.s>=80 && p.res.w>=40){ const s=botFindSpot('tower',6); if(s) return tryPlace(1,'tower',s[0],s[1]); }

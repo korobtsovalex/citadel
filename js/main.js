@@ -136,6 +136,19 @@ function makeSound(){
       };
       strike(t,196); strike(t+0.35,147);   // «динь… дон…» ниже
     },
+    // монеты сундука: горстка «дзынь» — три быстрых высоких колокольчика
+    coin(){
+      const a=ctx(); if(!a||muted) return; const t=a.currentTime;
+      for(let i=0;i<3;i++){
+        const at=t+i*0.07;
+        const o=a.createOscillator(), g=a.createGain();
+        o.type='triangle'; o.frequency.setValueAtTime(1320+i*220,at);
+        g.gain.setValueAtTime(0.0001,at);
+        g.gain.exponentialRampToValueAtTime(0.08,at+0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001,at+0.3);
+        o.connect(g); g.connect(sfxOut); o.start(at); o.stop(at+0.35);
+      }
+    },
     // фанфары рекорда (Ф-9): короткая восходящая триоль + верхняя нота
     fanfare(){
       const a=ctx(); if(!a||muted) return; const t=a.currentTime;
@@ -340,9 +353,11 @@ function newGame(diff){
   // стартовые крестьяне — за блокирующим кольцом донжона
   for(let i=0;i<5;i++){ const u0=addUnit(0,'peasant',P0_BASE[0]+3+rnd(0,1.4),P0_BASE[1]+3+rnd(0,1.4),G.keep0); assignWorker(u0); }
   for(let i=0;i<5;i++){ const u1=addUnit(1,'peasant',P1_BASE[0]-1-rnd(0,1.4),P1_BASE[1]-1-rnd(0,1.4),G.keep1); assignWorker(u1); }
-  // нейтральные цели карты: древняя каменоломня и лагерь разбойников (в центре)
+  // нейтральные цели карты: древняя каменоломня, лагерь разбойников (в центре)
+  // и сундуки сокровищ (разовый куш за удержание)
   placeRuins();
   placeBanditCamp();
+  placeTreasures();
   // стартовые здания бота чуть позже появятся по его логике
   Game.sel=[]; Game.buildMode=null; Game.pendingCmd=null; Game.wallDrag=null;
   botApplyDifficulty(diff);

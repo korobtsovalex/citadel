@@ -58,6 +58,9 @@ const UNIT = {
   spearman: {name:'Копейщик', cost:{f:20,w:15}, time:6, hp:80, dmg:12, as:1.2, range:0, speed:1.6, armor:2, sight:7, sprite:'spiker', scale:.052, sel:16, bonus:{swordsman:1.5}, mass:1},
   archer:   {name:'Лучник', cost:{f:25,w:25}, time:8, hp:60, dmg:10, as:1.5, range:5, speed:1.2, armor:1, sight:8, sprite:'asher', scale:.058, sel:16, bonus:{spearman:1.5}, mass:.9},
   swordsman:{name:'Мечник', cost:{f:40,i:30}, time:12, hp:180, dmg:20, as:1.4, range:0, speed:.75, armor:6, sight:7, sprite:'swordman', scale:.056, sel:18, rangedResist:.5, mass:1.5},
+  // Лекарь: нанимается в Лагере (медпалатке), сам ищет раненых и лечит
+  // заклинанием (кадры 4-7 листа). Не воюет (dmg 0) — держите его за линией фронта.
+  medic:    {name:'Лекарь', cost:{f:60,w:20,i:15}, time:14, hp:70, dmg:0, as:2.4, range:2.4, speed:1.25, armor:1, sight:8, sprite:'medic', scale:.05, sel:16, mass:.9, healer:true, heal:22},
   ram:      {name:'Таран', cost:{f:50,w:80,i:20}, time:18, hp:350, dmg:80, as:2.5, range:0, speed:.5, armor:3, sight:5, sprite:'taran', scale:.055, sel:26, siegeOnly:true, bonus:{__building:2}, mass:3},
   catapult: {name:'Катапульта', cost:{f:60,w:100,i:40}, time:25, hp:200, dmg:40, as:4.0, range:6.4, speed:.5, armor:1, sight:9, sprite:'katalulta', flip:false, scale:.055, sel:26, aoe:1.3, bonus:{__building:1.5}, mass:3},   // бьёт и по войскам (навес, сплэш) — не только осадная
   dragon:   {name:'Дракон', cost:{}, time:0, hp:1350, dmg:45, splash:20, as:2.5, range:3, speed:1.2, armor:2, sight:12, sprite:'dragon', scale:.14, sel:20, flying:true},   // нейтральный босс «Налёт дракона»
@@ -300,6 +303,7 @@ function makeGame(map){
     //   После отражения (армия редет) — снова 'none': получается волна за волной.
     siege:{phase:'none', rally:null, timer:0, warned:false, wave:0, nextWave:0},
     ruins:[],   // «Древние каменоломни» — захватываемые точки (см. placeRuins/ruinsTick)
+    treasures:[],   // Сундуки сокровищ — разовая награда за стойку у сундука (см. treasureTick)
     bandits:null,  // Лагерь Разбойников в центре (placeBanditCamp/banditCampTick)
     dragonTimer:rnd(480,720), dragonWarn:[],   // событие «Налёт дракона»: таймер + предупреждения за 5с
     up:{0:{blade:0,tools:0,masonry:0},1:{blade:0,tools:0,masonry:0}},   // улучшения Кузницы
@@ -311,8 +315,8 @@ function makeGame(map){
     rubble:[], shards:[], puffs:[], dying:[],
     keep0:null, keep1:null,
     players:{
-      0:{id:0,isBot:false,name:'Вы',res:{w:200,s:100,i:50,f:150},popMax:5,peasantTimer:PEASANT_INTERVAL,trainQ:[],fogExplored:new Uint8Array(MAP*MAP),fogVisible:new Uint8Array(MAP*MAP)},
-      1:{id:1,isBot:true,name:'Противник',res:{w:200,s:100,i:50,f:150},popMax:5,peasantTimer:PEASANT_INTERVAL,trainQ:[],fogExplored:new Uint8Array(MAP*MAP),fogVisible:new Uint8Array(MAP*MAP)},
+      0:{id:0,isBot:false,name:'Вы',res:{w:200,s:100,i:50,f:150},popMax:5,peasantTimer:PEASANT_INTERVAL,trainQ:[],supplyBonus:0,fogExplored:new Uint8Array(MAP*MAP),fogVisible:new Uint8Array(MAP*MAP)},
+      1:{id:1,isBot:true,name:'Противник',res:{w:200,s:100,i:50,f:150},popMax:5,peasantTimer:PEASANT_INTERVAL,trainQ:[],supplyBonus:0,fogExplored:new Uint8Array(MAP*MAP),fogVisible:new Uint8Array(MAP*MAP)},
     },
     bot:{state:'econ',timer:0},
     stats:{0:{built:0,killed:0,lost:0,wallsBuilt:0},1:{built:0,killed:0,lost:0,wallsBuilt:0}},
@@ -353,7 +357,7 @@ function addUnit(pid, type, tx, ty, homeB){
   const u={id:G.nextId++, type, owner:pid, x:pt.x, y:pt.y, hp:def.hp, maxHp:def.hp,
     order:{kind:'idle'}, path:null, needsPath:true, pathTimer:Math.random()*.5, target:null, atkCd:0,
     facing:1, anim:'idle', animT:Math.random()*10, frame:0, carry:null, jobB:null, workT:0,
-    home:homeB||b0(pid)};
+    home:homeB||b0(pid), _healCd:0};
   G.units.push(u); G.unitsById[u.id]=u;
   return u;
 }
@@ -421,17 +425,37 @@ function tryPlace(pid,type,tx,ty){
 }
 
 /* ---------- найм ---------- */
-const UNIT_REQ = {spearman:'barracks', archer:'barracks', swordsman:'barracks', ram:'siege', catapult:'siege'};
-function hasBuilt(pid,type){ for(const b of G.buildings) if(b.owner===pid&&b.type===type&&b.built) return b; return null; }
+const UNIT_REQ = {spearman:'barracks', archer:'barracks', swordsman:'barracks', ram:'siege', catapult:'siege', medic:'camp'};
+
+/* ================= СНАБЖЕНИЕ АРМИИ (очки найма) =================
+   Армия ограничена не только едой/жильём: «снабжение» растёт со временем
+   (+1 каждые SUPPLY_INTERVAL секунд партии) и щедрее от трофеев сундуков
+   (+SUPPLY_CHEST за вскрытый). Ранний «олл-ин» и поздние орды из 200 юнитов
+   одинаково невозможны; тяжёлые юниты стоят дороже лёгких. */
+const SUPPLY_BASE=10, SUPPLY_INTERVAL=30, SUPPLY_MAX=30, SUPPLY_CHEST=3;
+const SUPPLY_COST={spearman:1, archer:1, swordsman:2, ram:3, catapult:3, medic:2};
+function supplyCap(pid){
+  const bonus=(G.players[pid]&&G.players[pid].supplyBonus)||0;
+  return Math.min(SUPPLY_MAX, SUPPLY_BASE+Math.floor(G.time/SUPPLY_INTERVAL)+bonus);
+}
+function armySupply(pid){
+  let s=0;
+  for(const u of G.units) if(u.owner===pid&&u.hp>0&&!UNIT[u.type].worker) s+=SUPPLY_COST[u.type]||1;
+  for(const q of G.players[pid].trainQ) s+=SUPPLY_COST[q.type]||1;
+  return s;
+}
+
 function canTrainUnit(pid,type){
   const def=UNIT[type]; if(def.worker) return false;
   const need=UNIT_REQ[type]; if(need && !hasBuilt(pid,need)) return false;
   if(G.players[pid].res.f<=0) return false;
   // нужен свободный крестьянин, которого найм «заберёт» (каждый в очереди резервирует одного)
   if(peasantCount(pid) - G.players[pid].trainQ.length < 1) return false;
+  if(armySupply(pid)+(SUPPLY_COST[type]||1) > supplyCap(pid)) return false;   // снабжение исчерпано
   if(!canAfford(pid,def.cost)) return false;
   return true;
 }
+function hasBuilt(pid,type){ for(const b of G.buildings) if(b.owner===pid&&b.type===type&&b.built) return b; return null; }
 function trainStart(pid, unitType){
   if(!canTrainUnit(pid,unitType)) return false;
   const p=G.players[pid], def=UNIT[unitType];
@@ -576,6 +600,12 @@ function ensurePath(u){
     else { tx=b.tx; ty=b.ty; } }
   else if(o.kind==='repair'){ const b=G.buildingsById[o.bid]; if(!b){u.order={kind:'idle'};return;} tx=b.tx+b.fp; ty=b.ty+b.fp; }   // цель — тайл перед зданием
   else if(o.kind==='guard'){ tx=o.hx; ty=o.hy; }
+  else if(o.kind==='heal'){
+    // лекарь: идти к раненому; цель умерла/вылечился — сброс на поиск
+    const t=u.target||(o.tid!=null?G.unitsById[o.tid]:null);
+    if(!t||t.hp<=0||t.hp>=t.maxHp){ u.target=null; u.order={kind:'idle'}; return; }
+    u.target=t; const tt=pxToTile(t.x,t.y); tx=Math.round(tt.x); ty=Math.round(tt.y);
+  }
   else if(o.kind==='hold'){ tx=o.tx; ty=o.ty; }   // осада: марш к точке сбора
   else if(o.kind==='kite'){
     // кайтинг: точка «в 2 тайлах прочь от цели» — переплетается заново при каждом
@@ -708,7 +738,7 @@ function banner(text,color,dur){ G.banner={text, color:color||'#ffd77a', dur:dur
 /* Боевые звуки с ТРОТТЛИНГОМ: в бою эффекты идут пачками (десятки ударов в
    тик) — не даём им наложить друг на друга. Минимальный зазор по каждому
    эффекту; время — игровое (G.time), на паузе звуки и не должны играть. */
-const SND_GAP={hit:0.09, shoot:0.06, siege:0.55, breath:1.3, die:0.10};
+const SND_GAP={hit:0.09, shoot:0.06, siege:0.55, breath:1.3, die:0.10, coin:0.6};
 function sndFx(name){
   if(!G || !Game || !Game.sound || !Game.sound[name]) return;
   if(G.time-(SND_GAP['_'+name]||-9) < SND_GAP[name]) return;
@@ -1262,6 +1292,63 @@ function banditCampTick(dt){
   }
 }
 
+/* ================= СУНДУКИ СОКРОВИЩ (третья нейтральная цель) =================
+   На карте 2 сундука (точечно-симметрично). Своя боевая единица стоит у сундука
+   (в радиусе CHEST_R) непрерывно CHEST_HOLD секунд — крышка взлетает: разовый
+   куш (+300 еды, +2 к снабжению армии на весь матч) и сундук пуст. Враг встал
+   рядом — стойка обнуляется, делёж «кто первый дошёл и удержал». Не воюют,
+   только «топчут поляну» — спарринг за место, а не за HP. */
+const CHEST_R=1.8, CHEST_HOLD=6, CHEST_YIELD={w:100,s:100,i:50,f:250};
+function placeTreasures(){
+  G.treasures=[];
+  const k0=b0(0), k1=b0(1);
+  const spots=[];
+  for(let a=0;a<600 && spots.length<2;a++){
+    const tx=ri(6,MAP-7), ty=ri(6,MAP-7), i=ty*MAP+tx;
+    if(G.map[i]!==TERRAIN.GRASS||G.buildingAt[i]) continue;
+    if(Math.hypot(tx-k0.tx,ty-k0.ty)<MAP/5||Math.hypot(tx-k1.tx,ty-k1.ty)<MAP/5) continue;
+    if(Math.hypot(tx-(MAP>>1),ty-(MAP>>1))<8) continue;   // не влезать в лагерь разбойников
+    if(spots.some(s=>Math.hypot(tx-s.tx,ty-s.ty)<8)) continue;
+    spots.push({tx,ty});
+  }
+  // зеркальный парный: если нашли только один — добавляем точечно-симметричную пару
+  if(spots.length===1){
+    const m={tx:MAP-1-spots[0].tx, ty:MAP-1-spots[0].ty}, i=m.ty*MAP+m.tx;
+    if(G.map[i]===TERRAIN.GRASS&&!G.buildingAt[i]
+       &&Math.hypot(m.tx-(MAP>>1),m.ty-(MAP>>1))>=8) spots.push(m);
+  }
+  for(const s of spots){
+    const p=tileToPx(s.tx,s.ty);
+    G.treasures.push({tx:s.tx, ty:s.ty, x:p.x, y:p.y+TH/2, holdPid:null, hold:0, opened:false, openT:0});
+  }
+}
+function treasureTick(dt){
+  for(const c of G.treasures){
+    if(c.opened){ c.openT+=dt; continue; }
+    let c0=0,c1=0;
+    for(const u of G.units){
+      if(u.hp<=0||u.owner>1||u.garrisonB) continue;
+      if(Math.hypot(u.x-c.x,u.y-c.y)>CHEST_R*TILEPX) continue;
+      if(u.owner===0)c0++; else if(u.owner===1)c1++;
+    }
+    if(c0>0&&c1>0){ c.holdPid=null; c.hold=0; }
+    else if(c0>0||c1>0){
+      const pid=c0>0?0:1;
+      if(c.holdPid!==pid){ c.holdPid=pid; c.hold=0; }
+      c.hold+=dt;
+      if(c.hold>=CHEST_HOLD){
+        c.opened=true; c.openT=0;
+        const p=G.players[pid];
+        for(const k in CHEST_YIELD) addResource(pid,k,CHEST_YIELD[k]);
+        p.supplyBonus=(p.supplyBonus||0)+SUPPLY_CHEST;
+        floaty(c.x,c.y-52,'СУНДУК ОТКРЫТ!','#ffd77a');
+        floaty(c.x,c.y-30,'+300🍞 +100🪵 +100🪨 +50⛏  +2 к снабжению','#b6ff9b');
+        sndFx('coin');
+      }
+    } else { c.holdPid=null; c.hold=0; }
+  }
+}
+
 /* ================= КУЗНИЦА: апгрейды =================
    blade   1–3: +20% урона пехоты (копейщик/лучник/мечник — осадные НЕ трогает)
    tools   1   : +25% скорости добычи дерева и камня (железо — нет)
@@ -1580,7 +1667,7 @@ function combatTick(u, dt, famine){
    Исключения (осознанные): осадные орудия стоят насмерть, дракон не знает
    страха, крестьяне живут своей логикой, нейтральные разбойники возвращаются
    к посту (см. banditCampTick). Симметрично: правило действует на обе армии. */
-  if(u.owner<2 && !def.siegeOnly && !u.flying){
+  if(u.owner<2 && !def.siegeOnly && !def.healer && !u.flying){
     const frac=u.hp/u.maxHp;
     if(frac<0.30 && !u._panicked){ u._panicked=true; u._panicT=MORALE_RUN;
       floaty(u.x,u.y-46,'отступаю!','#ffcf6b'); }
@@ -1614,11 +1701,11 @@ function combatTick(u, dt, famine){
     u.anim='idle'; u.moving=false; return;
   }
   // attack-move: приоритет целей — воины, боевые башни, крестьяне, потом здания
-  if(o.kind==='amove'){
+  if(o.kind==='amove'&&!def.healer){   // лекарь не воюет — он лечит (см. healer-ветку ниже)
     const t=pickAttackTarget(u, def.range>0?def.range:1.4, def.range>0?def.range+2:2.0);
     if(t){ u.order={kind:'attack', tid:t.id}; u.target=t; u.path=null; u.needsPath=true; o=u.order; }
   }
-  if(o.kind==='attack'){
+  if(o.kind==='attack'&&!def.healer){
     // цель «потеряна»: умерла ИЛИ здание уже снесено (hp у удалённого здания не обнуляется)
     if(!u.target||u.target.hp<=0||(!G.unitsById[u.target.id]&&!G.buildingsById[u.target.id])){ u.order={kind:'idle'}; u.target=null; return; }
     // КАЙТИНГ ЛУЧНИКА: враг ближнего боя подошёл ближе 1 тайла — отход на 2 тайла
@@ -1671,6 +1758,44 @@ function combatTick(u, dt, famine){
       u.order={kind:'attack', tid:t.id}; u.path=null; u.needsPath=true; o=u.order;
     }
   }
+  /* ---------- ЛЕКАРЬ: сам ищет раненого, доходит и лечит (Ф-лекарь) ----------
+     Не воюет: dmg 0, целей не выбирает (автоагрессия выключена ниже), не паникует.
+     Приказ движения (move/amove/hold) для него главнее: марш по приказу, а раненых
+     чинит по пути. Идёт к самому пострадавшему (% HP) своему бойцу в радиусе
+     поиска, в пределах HEAL_R кастует (22 HP за каст, кадры 4-7). */
+  if(def.healer && o.kind!=='move' && o.kind!=='amove' && o.kind!=='hold'){
+    if(u._healCd>0) u._healCd-=dt;
+    const HEAL_R=def.range, SEARCH=11;
+    let t=u.target||(o.tid!=null?G.unitsById[o.tid]:null);
+    if(!t||t.hp<=0||t.hp>=t.maxHp||t.owner!==u.owner) t=null;
+    if(!t){
+      let best=null, bf=2;   // минимальная доля HP
+      for(const e of G.units){
+        if(e.owner!==u.owner||e.hp<=0||e.garrisonB||UNIT[e.type].worker) continue;
+        if(e===u||e.hp>=e.maxHp) continue;
+        if(Math.hypot(e.x-u.x,e.y-u.y)>SEARCH*TILEPX) continue;
+        const f=e.hp/e.maxHp;
+        if(f<bf){ bf=f; best=e; }
+      }
+      t=best;
+      if(t){ u.target=t; u.order={kind:'heal', tid:t.id}; u.path=null; u.needsPath=true; }
+    }
+    if(!t){ u.anim='idle'; u.moving=false; return; }
+    const c=entCenter(t); const d=Math.hypot(u.x-c.x,u.y-c.y);
+    if(d<=HEAL_R*TILEPX){
+      u.anim='cast'; u.moving=false; if(Math.abs(c.x-u.x)>4) u.facing=c.x<u.x?-1:1;
+      if(u._healCd<=0){
+        u._healCd=def.as;
+        t.hp=Math.min(t.maxHp, t.hp+def.heal);
+        floaty(t.x,t.y-30,'+'+def.heal,'#7de07d');
+        if(t.hp>=t.maxHp){ u.target=null; u.order={kind:'idle'}; }
+      }
+      return;
+    }
+    if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u);
+    if(!u.path||!u.path.length){ u.pathTimer=0.4; }
+    stepAlong(u,dt,speed); return;
+  }
   if(o.kind==='move'||o.kind==='amove'){ if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u); if(stepAlong(u,dt,speed)) u.order={kind:'idle'}; return; }
   if(o.kind==='gather'){ if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u); if(stepAlong(u,dt,speed)){u.order={kind:'idle'};} return; }
   // ОСАДНЫЙ ЛАГЕРЬ: марш к точке сбора; на месте — стоянка, в наступление сами
@@ -1703,7 +1828,7 @@ function combatTick(u, dt, famine){
       u.path=(path&&path.length>1)?path.slice(1):[]; u.needsPath=false; u._pv=G.pathVer|0;
     } return;
   }
-  if(o.kind==='stand'){
+  if(o.kind==='stand'&&!def.healer){   // лекарь не «вступает в бой»
     // стоя в обороне, юнит сам вступает в бой с врагом, вошедшим в 4 тайла
     // (дальше — по своей дальности: лучник стреляет со своей дистанции атаки)
     const t=findNearestEnemyUnit(u, Math.max(4, def.range>0?def.range:1.2));
@@ -1714,7 +1839,7 @@ function combatTick(u, dt, famine){
   }
   // idle: автооборона (не для осадных) — враг в 4 тайлах вступает в бой сам,
   // дальний бой стреляет со своей дистанции (если она больше)
-  if(!def.siegeOnly){
+  if(!def.siegeOnly && !def.healer){
     const t=findNearestEnemyUnit(u, Math.max(4, def.range>0?def.range:1.2));
     if(t){ u.order={kind:'attack', tid:t.id}; u.target=t; u.path=null; u.needsPath=true; return; }
   }
@@ -1890,6 +2015,7 @@ function frameOf(u){
     return Math.floor(u.animT*4)%4;
   }
   if(typeof u.anim==='number') return clamp(u.anim,0,4);
+  if(u.anim==='cast') return 4+(Math.floor(u.animT*4)%4);   // лекарь: каст 4-7 (ряд «зелье вверх»)
   if(u.anim==='walk') return 1+(Math.floor(u.animT*5)%2);
   if(u.anim==='attack') return 3+(Math.floor(u.animT*4)%2);
   return 0;
@@ -1952,6 +2078,7 @@ function simTick(dt){
   economyTick(dt);
   ruinsTick(dt);
   banditCampTick(dt);
+  treasureTick(dt);
   dragonEventTick(dt);
   for(const b of G.buildings) buildingTick(b,dt);
   const snap=G.units.slice(); for(const u of snap) if(G.unitsById[u.id]) unitTick(u,dt);
