@@ -412,7 +412,9 @@ function startSurvival(){
   G.noGather=true;
   const p=G.players[0];
   p.res={w:SURV.START.w,s:SURV.START.s,i:SURV.START.i,f:SURV.START.f};
-  p.peasantTimer=1e9;                       // авто-крестьяне не льются: люди — тоже подачка
+  // авто-прирост крестьян ОСТАВЛЯЕМ: добыча закрыта, значит крестьянин — не источник
+  // ресурсов, а строитель/ремонтник; заглушить его — значит мягкий блок после
+  // гибели всех людей («Привлечь» ведь только при >=10)
   // стартовый гарнизон: 3 крестьянина (стройка/ремонт) — бойцы придут подачками
   for(let i=0;i<3;i++){ const u=addUnit(0,'peasant',P0_BASE[0]+3+rnd(0,1.4),P0_BASE[1]+3+rnd(0,1.4),G.keep0); assignWorker(u); }
   G._surv={round:0, phase:'prep', timer:SURV.PREP_FIRST, score:0, waveIds:[], waveStart:0, lostAtStart:0};
