@@ -1537,7 +1537,11 @@ function peasantTick(u, dt, famine){
       okArrive=false;
       if(!u.needsPath){
         const dd=keepDropDoor(s,u.owner), dp=tileToPx(dd.tx,dd.ty);
-        okArrive=Math.hypot(u.x-dp.x,u.y-dp.y)<TILEPX*1.6 ||
+        // радиус «у двери» = чуть больше тайла. Прежние 1.6 накрывали ПОДХОД:
+        // крестьянин выгружался в ~1.4 тайла от двери (ближе к фронту) и тест
+        // «сдал именно у тыльной двери» падал ~3 из 6 прогонов. 1.1 обязывает
+        // дойти вплотную; второй клик (путь пустой) остаётся страховкой тупика.
+        okArrive=Math.hypot(u.x-dp.x,u.y-dp.y)<TILEPX*1.1 ||
                  ((!u.path||!u.path.length)&&d<TILEPX*4.2);
       }
     }

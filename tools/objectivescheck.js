@@ -75,6 +75,9 @@ for(const u of G.units) if(u.owner===0&&u.id>=baseIdMax){   // id стартуе
 r.push((newAtCamp===0&&newAtBase===4?'PASS':'FAIL:atCamp='+newAtCamp+' atBase='+newAtBase+' ['+newUnits+']')+'  13 bonus squad at winner base, not center');
 
 // ===== 3. Кузница =====
+// апгрейды гейтятся кузницей (forgeReady) — построим её заранее, иначе
+// applyUpgrade молча отказывает и эффекты (15-19) не проявляются
+const fg2=addBuilding(0,'forge',P0_BASE[0]+4,P0_BASE[1]-4,G.keep0); fg2.built=true;
 G.players[0].res.i=500; G.players[0].res.f=500;
 const bl=upgradeInfo(0,'blade');
 r.push((bl.ok?'PASS':'FAIL:afford')+'  14 upgrade purchasable');
