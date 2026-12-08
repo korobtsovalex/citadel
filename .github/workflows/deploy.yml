@@ -67,6 +67,7 @@ jobs:
           node tools/achcheck.js
           node tools/workerscheck.js
           node tools/mediccheck.js
+          node tools/gatherecocheck.js
           node tools/rendertest.js
       - uses: actions/configure-pages@v6.0.0
       - uses: actions/upload-pages-artifact@v5.0.0

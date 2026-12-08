@@ -1018,18 +1018,30 @@ function dropFor(u, res){
   return nearestDrop(u,res);                      // камень/железо — только в каменоломню/рудник
 }
 // ближайшее живое месторождение, которое есть куда сдать (для авто-назначения)
+/* Целевые запасы: пока ресурса в кладовых меньше — его добыча «желанна».
+   Без этого выбора добыча = ближайшее месторождение: лес у базы всегда ближе,
+   все крестьяне рубят дерево до потолка, камень с железом не добываются НИКОГДА
+   (даже с построенной шахтой) — Барак (40 камня) не строится, армия не набирается. */
+const NEED_STOCK={w:200,s:180,i:120};
 function findGatherJob(u){
-  let best=-1,bt=-1,bd=1e18;
-  for(const terrain of [TERRAIN.FOREST,TERRAIN.ROCK,TERRAIN.IRON]){
-    const res=GATHER_DEF[terrain].res;
-    if(res!=='w' && !hasBuilt(u.owner,DROP_TYPE[res])) continue;
-    const i=findGatherTile(u.owner,terrain,u.x,u.y,14);
-    if(i<0) continue;
-    const px=tileToPx(i%MAP,(i/MAP)|0);
-    const d=Math.hypot(px.x-u.x,px.y-u.y);
-    if(d<bd){bd=d;best=i;bt=terrain;}
+  const pid=u.owner, res0=G.players[pid].res;
+  // проход 1 — только «дефицитные» ресурсы (ниже целевого запаса) и с работающим
+  // пунктом сдачи; если всё в избытке — проход 2: ближайшее что есть (лес вечный)
+  for(const wantOnly of [true,false]){
+    let best=-1,bt=-1,bd=1e18;
+    for(const terrain of [TERRAIN.FOREST,TERRAIN.ROCK,TERRAIN.IRON]){
+      const res=GATHER_DEF[terrain].res;
+      if(res!=='w' && !hasBuilt(pid,DROP_TYPE[res])) continue;
+      if(wantOnly && res0[res]>=NEED_STOCK[res]) continue;
+      const i=findGatherTile(pid,terrain,u.x,u.y,14);
+      if(i<0) continue;
+      const px=tileToPx(i%MAP,(i/MAP)|0);
+      const d=Math.hypot(px.x-u.x,px.y-u.y);
+      if(d<bd){bd=d;best=i;bt=terrain;}
+    }
+    if(best>=0) return {ti:best,terrain:bt};
   }
-  return best>=0?{ti:best,terrain:bt}:null;
+  return null;
 }
 // (балл — просто расстояние до тайла: путь туда+обратно у всех примерно пропорционален)
 // приказ игрока: встать на постоянную добычу тайла (пока не дадут другую работу)
@@ -1532,7 +1544,15 @@ function peasantTick(u, dt, famine){
     else okArrive=d<TILEPX*1.6||((!u.path||!u.path.length)&&d<TILEPX*3.6);
     if(okArrive){
       addResource(u.owner,u.carry.res,u.carry.amt); floaty(c.x,c.y-18,'+'+Math.round(u.carry.amt),'#b6ff9b');
-      u.carry=null; u.workT=0; backToJob(u);
+      u.carry=null; u.workT=0;
+      // если возвращаемся на добычу ресурса, которого уже ДОСТАТОЧНО, — пересобрать
+      // работу: иначе крестьянин вечно рубит лес у потолка, а камень простаивает
+      const bk=u._back;
+      if(bk&&bk.kind==='gather'){
+        const cres=GATHER_DEF[bk.terrain].res;
+        if(G.players[u.owner].res[cres]>=NEED_STOCK[cres]) assignWorker(u);
+        else backToJob(u);
+      } else backToJob(u);
       return;
     }
     if(u.needsPath||u.pathTimer<=0||!u.path) ensurePath(u);
