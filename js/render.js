@@ -429,6 +429,10 @@ function drawBuilding(ctx,b,vis){
     ctx.fillStyle='rgba(0,0,0,.45)'; ctx.fillRect(baseX-w*0.35, baseY-w*0.44, w*0.7, 5);
     ctx.fillStyle='#ffd77a'; const fr=1-b.buildLeft/BUILD[b.type].time;
     ctx.fillRect(baseX-w*0.35, baseY-w*0.44, w*0.7*fr, 5);
+  } else if(b.upT>0){
+    // усиление строится (FORT_UP_TIME секунд) — тот же прогресс-бар над зданием
+    ctx.fillStyle='rgba(0,0,0,.45)'; ctx.fillRect(baseX-w*0.32, baseY-w*0.52, w*0.64, 5);
+    ctx.fillStyle='#7ab6ff'; ctx.fillRect(baseX-w*0.32, baseY-w*0.52, w*0.64*(1-b.upT/FORT_UP_TIME), 5);
   }
   if(b.hp<b.maxHp){
     const fr=b.hp/b.maxHp;

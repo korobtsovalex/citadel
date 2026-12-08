@@ -42,21 +42,37 @@ r.push((Math.abs(fortRangeMul({up:1})-1.10)<1e-9 && Math.abs(fortRangeMul({up:3}
 r.push((Math.abs(fortPowerMul({type:'cannon',up:1,fp:1})-1.15)<1e-9 && Math.abs(fortPowerMul({type:'tower',up:2,fp:1})-1.30)<1e-9 ?'PASS':'FAIL')+'  2b fortPowerMul tower/cannon 1.15x/1.3x');
 r.push((fortPowerMul({type:'archer',up:2})===1 && fortPowerMul(null)===1 ?'PASS':'FAIL')+'  2c non-fort source: no bonus');
 
-/* 3. applyFortUp: оплата, инкремент, потолок 3, отказ при пустой казне */
+/* 3. applyFortUp: оплата СРАЗУ, рост уровня — только после FORT_UP_TIME секунд;
+      во время стройки повторный заказ невозможен; потолок 3; пустая казна — отказ */
 { flat(20,20);
   const t=addBuilding(0,'tower',20,20,null); t.built=true; t.up=0;
   G.players[0].res={w:9999,s:9999,i:9999,f:9999};
   const s0=G.players[0].res.s;
-  applyFortUp(t); applyFortUp(t); applyFortUp(t);
-  r.push((t.up===3?'PASS':'FAIL:up='+t.up)+'  3 upgrades to level 3');
-  r.push((G.players[0].res.s<s0?'PASS':'FAIL')+'  3b upgrades cost stone');
+  const done10=()=>{ for(let i=0;i<30*(FORT_UP_TIME+0.2);i++) simTick(1/30); };
+  applyFortUp(t);
+  r.push((t.up===0 && t.upT>0 && G.players[0].res.s<s0?'PASS':'FAIL:up='+t.up+' upT='+t.upT)+'  3a paid at once, level not yet');
+  const sA=G.players[0].res.s;
+  r.push((!applyFortUp(t) && G.players[0].res.s===sA?'PASS':'FAIL:double-order')+'  3b busy: second order refused, no double pay');
+  done10();
+  r.push((t.up===1 && t.upT===0?'PASS':'FAIL:up='+t.up+' upT='+t.upT)+'  3c level rises after the build time');
+  applyFortUp(t); done10(); applyFortUp(t); done10();
+  r.push((t.up===3?'PASS':'FAIL:up='+t.up)+'  3d upgrades to level 3');
+  r.push((G.players[0].res.s<s0?'PASS':'FAIL')+'  3e upgrades cost stone');
   const s1=G.players[0].res.s;
   const more=applyFortUp(t);
-  r.push((!more && t.up===3 && G.players[0].res.s===s1?'PASS':'FAIL:more='+more+' up='+t.up)+'  3c max level 3, no overspend');
+  r.push((!more && t.up===3 && G.players[0].res.s===s1?'PASS':'FAIL:more='+more+' up='+t.up)+'  3f max level 3, no overspend');
   const t2=addBuilding(0,'tower',21,21,null); t2.built=true;
   G.players[0].res={w:0,s:0,i:0,f:0};
-  r.push((!applyFortUp(t2) && t2.up===0?'PASS':'FAIL:up='+t2.up)+'  3d empty treasury -> refused');
+  r.push((!applyFortUp(t2) && t2.up===0?'PASS':'FAIL:up='+t2.up)+'  3g empty treasury -> refused');
   G.players[0].res={w:9999,s:9999,i:9999,f:9999};
+  // гибель во время стройки: деньги списаны и НЕ возвращаются, уровень не начислен
+  const t3=addBuilding(0,'tower',23,23,null); t3.built=true;
+  const sPre=G.players[0].res.s;
+  applyFortUp(t3);
+  r.push((G.players[0].res.s<sPre && t3.upT>0?'PASS':'FAIL:no-pay')+'  3h1 mid-build order paid upfront');
+  destroyEntity(t3,1);
+  done10();
+  r.push((!G.buildings.includes(t3) && t3.up===0?'PASS':'FAIL:res='+t3.up)+'  3h2 destroyed mid-build: upgrade dies with it');
 }
 
 /* 4. Канонирка: дальность +10% за уровень. В изометрии тайл-дельта ≠ пиксели:
@@ -115,11 +131,11 @@ r.push((tl0>0 && tl1>tl0 ?'PASS':'FAIL:tl0='+tl0+' tl1='+tl1+')')+'  6 tower sho
   const a1=addUnit(0,'archer',24,24,null), a2=addUnit(0,'archer',24,24,null);
   const put=issueGarrison([a1,a2], t);
   r.push((put && towerGarrison(t)===1?'PASS':'FAIL:put='+put+' g='+towerGarrison(t))+'  7b issueGarrison caps at 1');
-  applyFortUp(t);   // -> ур.2
+  applyFortUp(t); for(let i=0;i<30*(FORT_UP_TIME+0.2);i++) simTick(1/30);   // -> ур.2
   r.push((garrisonCap(t)===2?'PASS':'FAIL:cap='+garrisonCap(t))+'  7c level-2 holds 2');
   issueGarrison([a2], t);
   r.push((towerGarrison(t)===2?'PASS':'FAIL:g='+towerGarrison(t))+'  7d second archer enters after upgrade');
-  applyFortUp(t);   // -> ур.3
+  applyFortUp(t); for(let i=0;i<30*(FORT_UP_TIME+0.2);i++) simTick(1/30);   // -> ур.3
   r.push((garrisonCap(t)===3?'PASS':'FAIL:cap='+garrisonCap(t))+'  7e level-3 holds 3');
   const a3=addUnit(0,'archer',24,24,null);
   issueGarrison([a3], t);

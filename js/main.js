@@ -513,7 +513,7 @@ function tryPlaceHint(pid,type,tx,ty){
   const b=tryPlace(pid,type,tx,ty);
   if(!b && placeTerrainOk(type,tx,ty) && !peasantNearSite(pid,tx,ty,BUILD[type].fp)){
     const p=tileToPx(tx,ty);
-    floaty(p.x,p.y-40,'Нужен крестьянин рядом (≤3)','#ff9b9b');
+    floaty(p.x,p.y-40,'Нужен крестьянин рядом (≤5)','#ff9b9b');
   }
   return b;
 }

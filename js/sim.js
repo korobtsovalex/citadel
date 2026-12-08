@@ -328,7 +328,7 @@ function addBuilding(pid, type, tx, ty){
   // «Каменная кладка»: стены и башни строятся с +30% maxHp за уровень
   const hpMul=(pid<2 && (type==='wall'||type==='tower'||type==='cannon')) ? 1+0.3*(G.up[pid].masonry||0) : 1;
   const b={id:G.nextId++, type, owner:pid, tx, ty, fp:def.fp, hp:def.hp*hpMul, maxHp:def.hp*hpMul,
-    built:type==='keep', buildLeft:type==='keep'?0:def.time, lastHit:-99, _cd:0, up:0,   // up — уровень усиления башни/канонирки (см. FORT_UP)
+    built:type==='keep', buildLeft:type==='keep'?0:def.time, lastHit:-99, _cd:0, up:0, upT:0,   // up — уровень усиления башни/канонирки (FORT_UP); upT — оставшееся время стройки усиления
     rot:def.img2 ? (G.players[pid].isBot ? (Math.random()<.5?1:0) : ((typeof Game!=='undefined'&&Game.wallRot)|0)) : 0};   // ориентация стены/ворот
   G.buildings.push(b); G.buildingsById[b.id]=b;
   if(G) G.pathVer=(G.pathVer||0)+1;   // все проложенные пути устарели — новое здание могло встать поперёк
@@ -376,7 +376,7 @@ function terrainUnder(tx,fp,ty,type){
 // Правила размещения построек. Любое строение можно ставить ТОЛЬКО в пределах
 // BUILD_PEASANT_R клеток от своего крестьянина (расстояние по тайлам от любой
 // клетки фундамента до крестьянина). Так стройка привязана к присутствию рабочих.
-const BUILD_PEASANT_R=3;
+const BUILD_PEASANT_R=5;
 function peasantNearSite(pid,tx,ty,fp){
   const r2=BUILD_PEASANT_R*BUILD_PEASANT_R;
   for(const u of G.units){
@@ -606,6 +606,55 @@ function unstickUnit(u){
       }
     }
   return true;   // выбраться некуда (полностью замурован) — не толкаемся
+}
+/* Коллизия юнит↔здание: юнит не входит в здание и не стоит вплотную к нему —
+   его корпус в буфере BLD_CLEAR тайла от фундаментов. Блокировка тайлов
+   (tilePassable) не спасает: в изометрии центр тайла основания ≠ центр экрана,
+   юнит «впритык» визуально внутри спрайта. Выталкивание — чистая позиция,
+   порядок юнитов не важен (здания неподвижны). Гарнизон башни стоит «внутри»
+   намеренно — его не трогаем. Донжон уже блокирует кольцо +1 тайла, этого
+   достаточно (у его стены толкатель упрётся в свою же блокировку). */
+const BLD_CLEAR=0.5;   // тайлов
+function buildingCollision(){
+  const bs=G.buildings;
+  if(!bs.length) return;
+  for(const u of G.units){
+    if(u.garrisonB||u.flying||(UNIT[u.type]&&UNIT[u.type].flying)||u.hp<=0) continue;
+    const t=uTile(u);
+    for(const b of bs){
+      if(b.owner===u.owner&&b.type==='gate') continue;   // свои ворота юнит проходит сам
+      // ближайшая точка «прямоугольника влияния» фундамента к позиции юнита (в тайлах)
+      // «Прямоугольник фундамента» по КРАЯМ тайлов (тайл 1×1 с центром на целой
+      // координате): соседний центр стоит ровно в BLD_CLEAR от края — естественная
+      // точка покоя у стены, её не трогаем; всё, что ближе — выталкиваем наружу.
+      const X0=b.tx-0.5, X1=b.tx+b.fp-0.5, Y0=b.ty-0.5, Y1=b.ty+b.fp-0.5;
+      const rx=clamp(t.x,X0,X1), ry=clamp(t.y,Y0,Y1);       // ближайшая точка прямоугольника
+      const vx=t.x-rx, vy=t.y-ry, d=Math.hypot(vx,vy);
+      let fx, fy;
+      if(d<1e-6){
+        // Юнит В прямоугольнике (здание поставили поверх) — вытолкнуть к ближайшей
+        // грани и встать на BLD_CLEAR от неё (как снаружи, иначе бы залип внутри).
+        const dl=t.x-X0, dr=X1-t.x, dtp=t.y-Y0, db=Y1-t.y, m=Math.min(dl,dr,dtp,db);
+        if(m===dl){ fx=X0-BLD_CLEAR; fy=t.y; }
+        else if(m===dr){ fx=X1+BLD_CLEAR; fy=t.y; }
+        else if(m===dtp){ fx=t.x; fy=Y0-BLD_CLEAR; }
+        else { fx=t.x; fy=Y1+BLD_CLEAR; }
+      } else {
+        if(d>=BLD_CLEAR-1e-4) continue;                     // далеко или ровно на границе покоя — не дёргаем
+        const s=(BLD_CLEAR-d)/d;                            // масштаб до контакта (без овершутов)
+        fx=t.x+vx*s; fy=t.y+vy*s;
+      }
+      // не протараним сквозь непроходимое (чужая стена/башня/лес/вода): иначе бойца
+      // закинет через забор в закрытый двор. Не выходит по нормали — скользим по
+      // осям; не выходит никак — в этом тике стоит как есть (упрётся в препятствие).
+      const free=(qx,qy)=>tilePassable(Math.round(qx),Math.round(qy),u.owner);
+      if(free(fx,fy)){ const p=tileToPx(fx,fy); u.x=p.x; u.y=p.y; }
+      else if(free(fx,t.y)){ const p=tileToPx(fx,t.y); u.x=p.x; u.y=p.y; }
+      else if(free(t.x,fy)){ const p=tileToPx(t.x,fy); u.x=p.x; u.y=p.y; }
+      else continue;
+      u.path=null; u.needsPath=true;                        // маршрут сквозь здание неактуален
+    }
+  }
 }
 function stepAlong(u, dt, speedTiles){
   // юнит оказался внутри здания/камня — вытолкнуть наружу и переплести путь
@@ -1229,6 +1278,7 @@ const FORT_UP = {
   tower:  {name:'Башня',        base:{s:60,i:40},  max:3},
   cannon: {name:'Канонирская башня', base:{s:100,i:80}, max:3},
 };
+const FORT_UP_TIME=10;   // усиление занимает 10с: платим по кнопке, уровень — по готовности
 function fortUpCost(type, lv){          // lv 0..max-1 → цена перехода на lv+1
   const d=FORT_UP[type]; if(!d) return null;
   const m=Math.pow(1.6, lv);
@@ -1239,12 +1289,15 @@ function fortUpInfo(b){
   const d=b&&FORT_UP[b.type]; if(!d) return {ok:false, maxed:true};
   const lv=b.up||0; if(lv>=d.max) return {ok:false, lv, maxed:true, cost:null};
   const cost=fortUpCost(b.type, lv);
+  if(b.upT>0) return {ok:false, lv, maxed:false, cost, busy:true};   // уже строится
   return {ok:canAfford(b.owner,cost), lv, maxed:false, cost};
 }
+// Старт усиления: оплата сразу, рост уровня — через FORT_UP_TIME секунд
+// (достраивается в buildingTick; гибель здания во время стройки теряет работу).
 function applyFortUp(b){
-  if(!b||!FORT_UP[b.type]) return false;
+  if(!b||!FORT_UP[b.type]||b.upT>0) return false;
   const inf=fortUpInfo(b); if(!inf.ok) return false;
-  payCost(b.owner, inf.cost); b.up=inf.lv+1;
+  payCost(b.owner, inf.cost); b.upT=FORT_UP_TIME;
   return true;
 }
 const fortRangeMul = b => 1+0.1*((b&&b.up)||0);
@@ -1706,6 +1759,11 @@ function projTick(p, dt){
 function buildingTick(b, dt){
   if(!b.built){ b.buildLeft-=dt; if(b.buildLeft<=0){ b.built=true; G.stats[b.owner].built++; if(Game&&Game.sound)Game.sound.click();
     for(const u of G.units) if(u.type==='peasant'&&u.owner===b.owner&&u.jobB==null&&u.order.kind==='idle') assignWorker(u); } return; }
+  // усиление строится FORT_UP_TIME секунд (оплачено по кнопке) — растёт уровень
+  if(b.upT>0){ b.upT-=dt;
+    if(b.upT<=0){ b.upT=0; b.up=(b.up||0)+1;
+      const c=buildingCenter(b); floaty(c.x,c.y-40,'Ур.'+(b.up+1),'#ffd77a'); }
+  }
   // ворота: приоткрываются, когда к ним подходит свой юнит/крестьянин; врагам ход закрыт
   // (tilePassable пропускает в ворота только владельца — враг обязан их разрушить)
   if(b.type==='gate'){
@@ -1884,6 +1942,7 @@ function simTick(dt){
   dragonEventTick(dt);
   for(const b of G.buildings) buildingTick(b,dt);
   const snap=G.units.slice(); for(const u of snap) if(G.unitsById[u.id]) unitTick(u,dt);
+  buildingCollision();   // юниты не входят в здания: буфер BLD_CLEAR от фундаментов
   for(const p of G.projs) projTick(p,dt);
   G.projs=G.projs.filter(p=>!p.dead);
   for(const f of G.floaties) f.life-=dt;

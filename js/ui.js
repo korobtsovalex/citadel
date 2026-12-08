@@ -91,7 +91,7 @@ function buildBottombar(){
   const repSig=b0?[Math.ceil((b0.maxHp-b0.hp)/b0.maxHp*100)].concat(['w','s','i','f'].map(k=>{const c=repairCostOf(b0);return c[k]?((G.players[0].res[k]*100/c[k])|0):'-';})).join(','):'';
   // «Привлечь крестьянина»: появляется при >=10; доступность — еда/жильё
   const recrSig=b0&&b0.type==='keep'?(peasantCount(0)>=AUTO_PEASANT_CAP?1:0)+'_'+(canRecruitPeasant(0)?1:0):'';
-  const csig=allB?[b0.id,b0.type,b0.rot|0,b0.open?1:0,towerGarrison(b0),garrisonCap(b0),b0.hp<b0.maxHp?1:0,canT,upSig,repSig,recrSig,G.players[0].trainQ.filter(q=>q.src===b0.id).length].join('|'):'';
+  const csig=allB?[b0.id,b0.type,b0.rot|0,b0.open?1:0,towerGarrison(b0),garrisonCap(b0),b0.hp<b0.maxHp?1:0,canT,upSig,repSig,recrSig,Math.ceil(b0.upT||0),G.players[0].trainQ.filter(q=>q.src===b0.id).length].join('|'):'';
   if(ctxEl.dataset.sig===csig){
     // только подкручиваем изменчивый текст «несут: N», не трогая сами кнопки
     if(b0&&BUILD[b0.type].dropFor){
@@ -179,16 +179,18 @@ function buildBottombar(){
       }
     }
     // Усиление башни/канонирки (пер-building): дальность +10% и мощь +15% за
-    // уровень, до 3. Цена следующего — на 60% выше предыдущего.
+    // уровень, до 3. Цена следующего — на 60% выше предыдущего. Строится
+    // FORT_UP_TIME секунд после оплаты — уровень растёт по готовности.
     if(b.built && FORT_UP[b.type]){
       const fu=fortUpInfo(b);
       const fb=document.createElement('button');
       fb.className='cBtn'+((fu.ok&&!fu.maxed)?'':' disabled');
       const cur=`Ур.${(b.up||0)+1}`;
       fb.innerHTML = fu.maxed ? `Усиление<span class="cost">${cur} · макс</span>`
-                              : `Усилить<span class="cost">${costText(fu.cost)} · ур.${fu.lv+2}</span>`;
-      fb.title=`Ур.${(b.up||0)+1}: дальность ×${(1+0.1*(b.up||0)).toFixed(1)}, мощь ×${(1+0.15*(b.up||0)).toFixed(2)}. +10%/+15% за уровень, до 3.`;
-      if(!fu.maxed) fb.onclick=()=>{ if(applyFortUp(b)&&Game.sound)Game.sound.click(); refreshUI(); };
+                              : fu.busy ? `Строится<span class="cost">${Math.ceil(b.upT)}с · ур.${fu.lv+2}</span>`
+                                        : `Усилить<span class="cost">${costText(fu.cost)} · ур.${fu.lv+2}</span>`;
+      fb.title=`Ур.${(b.up||0)+1}: дальность ×${(1+0.1*(b.up||0)).toFixed(1)}, мощь ×${(1+0.15*(b.up||0)).toFixed(2)}. +10%/+15% за уровень, до 3. Усиление занимает ${FORT_UP_TIME}с.`;
+      if(!fu.maxed && !fu.busy) fb.onclick=()=>{ if(applyFortUp(b)&&Game.sound)Game.sound.click(); refreshUI(); };
       btnsEl.appendChild(fb);
     }
     // починка (у ЛЮБОГО здания): все свои крестьяне идут чинить, после — возвращаются
