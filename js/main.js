@@ -13,11 +13,16 @@ const Game = {
 function makeSound(){
   let ac=null, muted=false;
   let musicNodes=null;   // узлы фонового дроны (см. startMusic)
-  const ctx=()=>{ if(!ac){ try{ac=new (window.AudioContext||window.webkitAudioContext)();}catch(e){} } return ac; };
+  // Громкость раздельная (настройки в меню паузы): эффекты и музыка идут через
+  // свои шины-ручки, поэтому ползунки действуют мгновенно и без пересборки узлов.
+  let sfxV=0.8, musV=0.7, sfxOut=null, musOut=null;
+  const ctx=()=>{ if(!ac){ try{ac=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}
+      if(ac){ sfxOut=ac.createGain(); sfxOut.gain.value=sfxV; sfxOut.connect(ac.destination);
+              musOut=ac.createGain(); musOut.gain.value=musV; musOut.connect(ac.destination); } } return ac; };
   function blip(freq,dur,type,vol){ const a=ctx(); if(!a||muted) return;
     const o=a.createOscillator(), g=a.createGain();
     o.type=type||'square'; o.frequency.value=freq; g.gain.value=vol||0.05;
-    o.connect(g); g.connect(a.destination); o.start();
+    o.connect(g); g.connect(sfxOut); o.start();
     g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime+dur);
     o.stop(a.currentTime+dur+0.02);
   }
@@ -36,11 +41,15 @@ function makeSound(){
     const g=a.createGain();
     g.gain.setValueAtTime(vol||0.1,a.currentTime);
     g.gain.exponentialRampToValueAtTime(0.0001,a.currentTime+dur);
-    src.connect(f); f.connect(g); g.connect(a.destination); src.start();
+    src.connect(f); f.connect(g); g.connect(sfxOut); src.start();
   }
   return {
     resume(){ const a=ctx(); if(a&&a.state==='suspended')a.resume(); },
     setMuted(m){ muted=!!m; if(musicNodes){ const a=ctx(); if(a) musicNodes.g.gain.setTargetAtTime(m?0:0.035, a.currentTime, 0.25); } },
+    // громкость шин: 0..1; применяется и к уже созданному контексту на лету
+    setVolumes(s,m){ sfxV=Math.max(0,Math.min(1,+s||0)); musV=Math.max(0,Math.min(1,+m||0));
+      if(sfxOut) sfxOut.gain.value=sfxV; if(musOut) musOut.gain.value=musV; },
+    volumes(){ return {sfx:sfxV, music:musV}; },
     click(){ /* тихо: «пикающий» отклик клика убран по просьбе */ },
     place(){ blip(300,0.12,'triangle',0.06); },
     // --- боевые эффекты: вызываются из sim.js через sndFx (с глобальным троттлингом) ---
@@ -52,7 +61,7 @@ function makeSound(){
       const o=a.createOscillator(), g=a.createGain();
       o.type='sawtooth'; o.frequency.setValueAtTime(240,t); o.frequency.exponentialRampToValueAtTime(70,t+0.16);
       g.gain.setValueAtTime(0.05,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.18);
-      o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+0.2); },
+      o.connect(g); g.connect(sfxOut); o.start(t); o.stop(t+0.2); },
     select(){ /* тихо: «пикающий» отклик выделения убран по просьбе */ },
     deny(){ /* тихо: пик «нечего вызвать» убран */ },
     ackMove(){ blip(620,0.06,'triangle',0.035); },                   // «иду»
@@ -70,12 +79,12 @@ function makeSound(){
       g.gain.exponentialRampToValueAtTime(0.12,t+0.12);
       g.gain.setValueAtTime(0.12,t+0.62);
       g.gain.exponentialRampToValueAtTime(0.0001,t+1.05);
-      o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+1.1);
+      o.connect(g); g.connect(sfxOut); o.start(t); o.stop(t+1.1);
       const o2=a.createOscillator(), g2=a.createGain();   // квинта ниже — «тело» рога
       o2.type='triangle'; o2.frequency.value=78;
       g2.gain.setValueAtTime(0.0001,t); g2.gain.exponentialRampToValueAtTime(0.07,t+0.15);
       g2.gain.setValueAtTime(0.07,t+0.6); g2.gain.exponentialRampToValueAtTime(0.0001,t+0.95);
-      o2.connect(g2); g2.connect(a.destination); o2.start(t); o2.stop(t+1);
+      o2.connect(g2); g2.connect(sfxOut); o2.start(t); o2.stop(t+1);
     },
     // --- фоновая музыка: процедурный ледяной дрон (WebAudio, без файлов) ---
     // Два расстроенных осциллятора-«пилы» в низком регистре через низкочастотный
@@ -85,7 +94,7 @@ function makeSound(){
     startMusic(){
       const a=ctx(); if(!a) return;
       if(musicNodes){ if(a.state==='suspended') musicNodes.g.gain.setTargetAtTime(muted?0:0.035, a.currentTime, 0.4); return; }
-      const g=a.createGain(); g.gain.value=0; g.connect(a.destination);
+      const g=a.createGain(); g.gain.value=0; g.connect(musOut);
       const f=a.createBiquadFilter(); f.type='lowpass'; f.frequency.value=220; f.Q.value=6; f.connect(g);
       const mk=(freq,type,vol)=>{ const o=a.createOscillator(),og=a.createGain(); o.type=type; o.frequency.value=freq; og.gain.value=vol; o.connect(og); og.connect(f); o.start(); return o; };
       const o1=mk(55,'sawtooth',0.5), o2=mk(55.6,'sawtooth',0.5), o3=mk(110,'sine',0.35);
@@ -104,11 +113,41 @@ function makeSound(){
       const o=a.createOscillator(), g=a.createGain();
       o.type='sawtooth'; o.frequency.setValueAtTime(180,t); o.frequency.exponentialRampToValueAtTime(60,t+0.7);
       g.gain.setValueAtTime(0.11,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.9);
-      o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+0.95);
+      o.connect(g); g.connect(sfxOut); o.start(t); o.stop(t+0.95);
       const o2=a.createOscillator(), g2=a.createGain();
       o2.type='sine'; o2.frequency.setValueAtTime(70,t); o2.frequency.exponentialRampToValueAtTime(40,t+0.8);
       g2.gain.setValueAtTime(0.14,t); g2.gain.exponentialRampToValueAtTime(0.0001,t+1);
-      o2.connect(g2); g2.connect(a.destination); o2.start(t); o2.stop(t+1.05);
+      o2.connect(g2); g2.connect(sfxOut); o2.start(t); o2.stop(t+1.05);
+    },
+    // набат (Ф-9): колокольный «дзинь-дон» — двойной удар с длинным хвостом;
+    // зовёт к обороне при ночном штурме
+    bell(){
+      const a=ctx(); if(!a||muted) return; const t=a.currentTime;
+      const strike=(at,f0)=>{
+        const o=a.createOscillator(), o2=a.createOscillator(), g=a.createGain();
+        o.type='sine'; o.frequency.setValueAtTime(f0,at);
+        o2.type='sine'; o2.frequency.setValueAtTime(f0*2.76,at);   // негармоника колокола
+        const g2=a.createGain(); g2.gain.value=0.35;
+        g.gain.setValueAtTime(0.0001,at);
+        g.gain.exponentialRampToValueAtTime(0.11,at+0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001,at+1.5);
+        o.connect(g); o2.connect(g2); g2.connect(g); g.connect(sfxOut);
+        o.start(at); o2.start(at); o.stop(at+1.55); o2.stop(at+1.55);
+      };
+      strike(t,196); strike(t+0.35,147);   // «динь… дон…» ниже
+    },
+    // фанфары рекорда (Ф-9): короткая восходящая триоль + верхняя нота
+    fanfare(){
+      const a=ctx(); if(!a||muted) return; const t=a.currentTime;
+      const seq=[[523,0],[659,0.12],[784,0.24],[1046,0.4]];
+      for(const [f,dt] of seq){
+        const o=a.createOscillator(), g=a.createGain();
+        o.type='triangle'; o.frequency.value=f;
+        g.gain.setValueAtTime(0.0001,t+dt);
+        g.gain.exponentialRampToValueAtTime(0.09,t+dt+0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001,t+dt+(dt===0.4?0.7:0.25));
+        o.connect(g); g.connect(sfxOut); o.start(t+dt); o.stop(t+dt+0.75);
+      }
     },
   };
 }
@@ -383,7 +422,7 @@ function handleKeys(dt){
    «без потерь» — самый быстрый выигрыш с 0 потерь; «волны» — сколько осадных
    волн бота дожил матч. Обновляются только валидным финалом (победа/поражение). */
 const Records = {
-  data:{ fastWin:{easy:null,normal:null,hard:null}, flawless:null, waves:0, holdHard:null },
+  data:{ fastWin:{easy:null,normal:null,hard:null}, flawless:null, waves:0, holdHard:null, ach:{} },
   load(){ try{ const raw=localStorage.getItem('castle.records'); if(raw){ const d=JSON.parse(raw);
       Object.assign(this.data,d); this.data.fastWin=Object.assign({easy:null,normal:null,hard:null},d.fastWin); } }catch(e){} },
   save(){ try{ localStorage.setItem('castle.records', JSON.stringify(this.data)); }catch(e){} },
@@ -404,6 +443,44 @@ function recordMissionTime(M, completed){
     out.push({label:'🏆 Донжон пал — но все волны не отбиты, рекорд не засчитан', isNew:false});
   }
   Records.save();
+  return out;
+}
+/* Достижения (Ф-8): однократные «медали» за конкретные подвиги — не рекорды
+   (время/число), а факт. Проверяются на финале матча; новые пишутся в
+   Records.data.ach (однажды полученное остаётся навсегда). Условия — только по
+   честно собранной статистике G.stats/G._minorT, симметрично обеим сторонам
+   проверяется лишь то, что сделал ИГРОК (pid=0). */
+const ACHIEVEMENTS = [
+  {id:'dragonslay', icon:'🐉', name:'Убийца дракона',
+   test:s=>(s.dragons||0)>=1,
+   hint:'Сбить хотя бы одного налётчика-дракона'},
+  {id:'underdog', icon:'⚖️', name:'Крепкий орешек',
+   test:()=>(G._minorT||0)>=600,
+   hint:'Простоять 10 минут, имея армию меньше вражеской'},
+  {id:'stonewall', icon:'🧱', name:'Каменная стена',
+   test:s=>(s.wallsBuilt||0)>=20,
+   hint:'Возвести 20 секций стены за матч'},
+  {id:'notowers', icon:'🏹', name:'Без единой башни',
+   test:(s,win)=>win&&(s.towers||0)===0,
+   hint:'Победить, не построив ни одной башни'},
+  {id:'settler', icon:'🏗', name:'Градометатель',
+   test:s=>(s.built||0)>=25,
+   hint:'Построить 25 зданий за матч'},
+  {id:'nightwatch', icon:'🌙', name:'Ночная смена',
+   test:()=>(G._nightWaves||0)>=1,
+   hint:'Отбить волну, начатую противником в темноте'},
+];
+function checkAchievements(win){
+  const out=[]; const R=Records.data;
+  if(!R.ach) R.ach={};
+  const s=G.stats[0];
+  for(const a of ACHIEVEMENTS){
+    let ok=false; try{ ok=a.test(s,win); }catch(e){}
+    if(!ok) continue;
+    // «in», а не проверка истинности: матч мог финишировать на 0-й секунде,
+    // и 0 — валидная отметка, которую falsy-проверка посчитала бы «нет»
+    if(!(a.id in R.ach)){ R.ach[a.id]=Math.floor(G.time); out.push({label:`${a.icon} ${a.name} — новое достижение!`, isNew:true}); }
+  }
   return out;
 }
 // возвращает списокAchievements {label, isNew} для экрана конца
@@ -474,9 +551,15 @@ function onGameOver(){
   const s=G.stats[0];
   // учебные миссии не идут в общие рекорды матча (обесценили бы «быструю
   // победу»); миссии с флагом record пишут собственный рекорд прохождения
-  const achList = Game.mission
+  let achList = Game.mission
     ? (MISSIONS[Game.mission.key]&&MISSIONS[Game.mission.key].record ? recordMissionTime(Game.mission, Game.mission.over) : [])
     : recordResults(win, s);
+  // Достижения (Ф-8) проверяются в любом финале (подвиг есть подвиг) — новые
+  // добавляются к списку на экран; Records.save() фиксирует их навсегда.
+  const newAch = checkAchievements(win);
+  if(newAch.length){ achList = achList.concat(newAch); Records.save(); }
+  const gotNew = newAch.some(a=>a.isNew) || achList.some(a=>a.isNew);
+  if(gotNew && Game.sound) Game.sound.fanfare();   // Ф-9: фанфары нового рекорда/медали
   const ach = achList.map(a=>`<div style="${a.isNew?'color:#ffd77a':'color:#b8ad92'}">${a.label}</div>`).join('');
   document.getElementById('endStats').innerHTML=
     `Время матча: <b>${fmtTime(G.time)}</b><br>`+
@@ -970,6 +1053,19 @@ function boot(){
     if(el) el.oninput=()=>{ setGameSpeed(+el.value); };
   }
   syncSpeedUI();
+  // Громкость эффектов/музыки (Ф-12): свои шины в makeSound, значение в Settings.
+  // Чекбокс «Звук» остаётся общим mute — ползунки задают баланс внутри «включено».
+  const V=Object.assign({sfx:80,music:70}, Settings.data.volumes||{});
+  Game.sound.setVolumes(V.sfx/100, V.music/100);
+  const bindVol=(sl,lbl,key)=>{
+    const el=document.getElementById(sl), lb=document.getElementById(lbl);
+    if(el){ el.value=V[key]; if(lb) lb.textContent=V[key]+'%';
+      el.oninput=()=>{ const v=+el.value; if(lb) lb.textContent=v+'%';
+        const nv=Object.assign({sfx:80,music:70}, Settings.data.volumes||{}); nv[key]=v;
+        Settings.set('volumes',nv); Game.sound.setVolumes(nv.sfx/100, nv.music/100); }; }
+  };
+  bindVol('sfxSlider','sfxVal','sfx');
+  bindVol('musicSlider','musicVal','music');
   const startBtn=document.getElementById('startBtn');
   startBtn.disabled=true;
   startBtn.onclick=()=>{

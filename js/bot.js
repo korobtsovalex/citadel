@@ -251,6 +251,7 @@ function botSiegeTick(dt){
     if(ready && !wantNight){
       G.bot._nw=false;
       const night=nightFactor()>=0.5 && G.bot.nightRaid;
+      if(night) G._nightWaves=(G._nightWaves||0)+1;   // учёт для достижения «Ночная смена»
       s.phase='rally'; s.timer=G.bot.rallyS||SIEGE_RALLY_S; s.warned=false; s.wave++;
       s.rally=botRallyPoint();
       // лучников в башнях не срываем: иначе уйдёт приказ 'garrison', а garrisonB
@@ -258,7 +259,7 @@ function botSiegeTick(dt){
       for(const u of botArmy()) if(!u.garrisonB) issueHold(u,s.rally);
       banner(night?'НОЧНОЙ ШТУРМ! Противник выставляет лагерь в темноте'
                   :'ОСАДА: противник выставляет лагерь у ваших стен', night?'#ff5949':'#ffb27a', 5);
-      if(Game&&Game.sound) Game.sound.horn();
+      if(Game&&Game.sound){ night?Game.sound.bell():Game.sound.horn(); }   // ночной набат (Ф-9) — отличается от дневного рога
     }
     return;
   }

@@ -244,17 +244,20 @@ function render(){
     }
   }
 
-  // всплывающий текст
-  ctx.textAlign='center'; ctx.font='bold 13px Segoe UI';
+  // всплывающий текст (числа урона ≥40 — крупнее: «ощутимый удар» виден сразу)
+  ctx.textAlign='center';
   for(const f of G.floaties){
     if(f.marker) continue;
     const a=clamp(f.life,0,1);
+    const big=f.big&&f.life>0.5;
+    ctx.font=big?'bold 19px Segoe UI':'bold 13px Segoe UI';
     ctx.fillStyle=f.color; ctx.globalAlpha=a;
     const yy=f.y-(1.1-f.life)*26;
     ctx.strokeStyle='rgba(0,0,0,.7)'; ctx.lineWidth=3; ctx.strokeText(f.text,f.x,yy);
     ctx.fillText(f.text,f.x,yy);
     ctx.globalAlpha=1;
   }
+  ctx.font='bold 13px Segoe UI';
 
   // туман войны поверх мира
   drawFog(ctx);
@@ -707,10 +710,14 @@ function drawMinimap(){
     else mc.fillStyle=MINI_COLORS[G.map[i]];
     mc.fillRect(tx*S,ty*S,Math.ceil(S),Math.ceil(S));
   }
+  // здания и юниты (Ф-3): тон зависит от здоровья — на мини-карте видно не только
+  // «где что стоит», но и «что сейчас держит / где пробивают»: целое — синий/
+  // красный, раненое — жёлтое, при смерти — багровое
+  const hpTint=frac=>frac>0.6?null:(frac>0.3?'#ffd35e':'#ff4030');
   for(const b of G.buildings){
     const i=b.ty*MAP+b.tx;
     if(!p.fogExplored[i]) continue;
-    mc.fillStyle=b.owner===0?'#59b7ff':'#ff5949';
+    mc.fillStyle=hpTint(b.hp/b.maxHp)||(b.owner===0?'#59b7ff':'#ff5949');
     const s=b.fp*Math.ceil(S);
     mc.fillRect(b.tx*S,b.ty*S,s,s);
   }
@@ -719,7 +726,7 @@ function drawMinimap(){
     const t=pxToTile(u.x,u.y); const ti=Math.round(t.y)*MAP+Math.round(t.x);
     if(ti<0||ti>=MAP*MAP) continue;
     if(u.owner!==0 && !p.fogVisible[ti]) continue;
-    mc.fillStyle=u.owner===0?(u.type==='peasant'?'#cfe8ff':'#3f8cff'):(u.owner===2?'#c79bf2':'#ff8c7a');
+    mc.fillStyle=hpTint(u.hp/u.maxHp)||(u.owner===0?(u.type==='peasant'?'#cfe8ff':'#3f8cff'):(u.owner===2?'#c79bf2':'#ff8c7a'));
     mc.fillRect(Math.round(t.x*S)-1,Math.round(t.y*S)-1,u.type==='peasant'?2:3,u.type==='peasant'?2:3);
   }
   // нейтральные цели: каменоломня и лагерь

@@ -5,7 +5,7 @@ let MAP = 52;   // средний размер; маленький/большо�
    Единая точка чтения/записи; вызывается из start-экрана. Ошибки приватного режима
    не должны ломать игру — всё в try/catch. */
 const Settings = {
-  data:{ difficulty:'easy', mapSize:'medium', speed:5, river:true, sound:true },
+  data:{ difficulty:'easy', mapSize:'medium', speed:5, river:true, sound:true, volumes:{sfx:80,music:70} },
   load(){
     try{
       const raw=localStorage.getItem('castle.settings');

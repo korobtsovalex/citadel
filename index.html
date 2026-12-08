@@ -6,7 +6,7 @@
 <title>Цитадель</title>
 <link rel="icon" type="image/png" sizes="192x192" href="favicon.png">
 <link rel="icon" type="image/x-icon" href="favicon.ico">
-<link rel="stylesheet" href="css/style.css?v=96">
+<link rel="stylesheet" href="css/style.css?v=97">
 </head>
 <body>
 <div id="game">
@@ -103,6 +103,16 @@
         <input type="range" id="pauseSpeedSlider" class="speedSlider" min="1" max="10" step="1" value="5">
         <span class="sizeLbl" id="pauseSpeedVal">5 · обычный</span>
       </div>
+      <div class="sizeRow">
+        <span class="sizeLbl">Эффекты:</span>
+        <input type="range" id="sfxSlider" class="speedSlider" min="0" max="100" step="5" value="80" aria-label="Громкость эффектов">
+        <span class="sizeLbl" id="sfxVal">80%</span>
+      </div>
+      <div class="sizeRow">
+        <span class="sizeLbl">Музыка:</span>
+        <input type="range" id="musicSlider" class="speedSlider" min="0" max="100" step="5" value="70" aria-label="Громкость музыки">
+        <span class="sizeLbl" id="musicVal">70%</span>
+      </div>
       <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
         <button id="resumeBtn">Продолжить</button>
         <button id="quitBtn" class="dangerBtn">Сдаться</button>
@@ -123,12 +133,12 @@
   </div>
 </div>
 
-<script src="assets/manifest.js?v=96"></script>
-<script src="js/core.js?v=96"></script>
-<script src="js/sim.js?v=96"></script>
-<script src="js/bot.js?v=96"></script>
-<script src="js/render.js?v=96"></script>
-<script src="js/ui.js?v=96"></script>
-<script src="js/main.js?v=96"></script>
+<script src="assets/manifest.js?v=97"></script>
+<script src="js/core.js?v=97"></script>
+<script src="js/sim.js?v=97"></script>
+<script src="js/bot.js?v=97"></script>
+<script src="js/render.js?v=97"></script>
+<script src="js/ui.js?v=97"></script>
+<script src="js/main.js?v=97"></script>
 </body>
 </html>

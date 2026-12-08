@@ -343,6 +343,7 @@ function addBuilding(pid, type, tx, ty){
   }
   if(def.pop) G.players[pid].popMax+=def.pop;
   if(pid<2 && type==='wall') G.stats[pid].wallsBuilt++;
+  if(pid<2 && type==='tower') G.stats[pid].towers=(G.stats[pid].towers||0)+1;   // «победа без башен» считается по постройкам за матч
   if(pid<2 && b.built) G.stats[pid].built++;
   return b;
 }
@@ -691,6 +692,17 @@ function stepAlong(u, dt, speedTiles){
 
 /* ---------- урон ---------- */
 function floaty(x,y,text,color){ G.floaties.push({x,y,text,color,life:1.1}); }
+/* Числа урона (Ф-2): удары по ОДНОЙ цели складываются в один «росчерк», пока
+   он ещё виден — в свалке из 20 юнитов вместо каши минусов читается суммарный
+   урон по каждому. Новый росчерк начинается, когда прошлый догорает (<0.35с),
+   то есть после паузы ~0.75с — «залп» и «одиночный удар» различимы. */
+function dmgFloaty(def,dmg,isRanged){
+  const c=entCenter(def);
+  const f=def._df;
+  if(f&&f.life>0.35){ f.amt+=dmg; f.text='-'+f.amt; f.big=f.amt>=40; f.x=c.x; f.y=c.y-22; return; }
+  const nf={x:c.x,y:c.y-22,text:'-'+dmg,color:isRanged?'#ffd77a':'#ff6b5e',life:1.1,amt:dmg,big:dmg>=40};
+  G.floaties.push(nf); def._df=nf;
+}
 // крупная экранный плашкой по центру (фаза партии); рисует render.js поверх тумана
 function banner(text,color,dur){ G.banner={text, color:color||'#ffd77a', dur:dur||4, t0:G.time}; }
 /* Боевые звуки с ТРОТТЛИНГОМ: в бою эффекты идут пачками (десятки ударов в
@@ -728,7 +740,7 @@ function applyHit(attType, owner, def, isRanged, from){
   if(!isBuilding(def) && isRanged && nearForest(def)) dmg=Math.max(1,Math.round(dmg*(1-FOREST_COVER)));
   def.hp-=dmg;
   if(isBuilding(def)) def.lastHit=G.time;
-  const c=entCenter(def); floaty(c.x,c.y-22,'-'+dmg, isRanged?'#ffd77a':'#ff6b5e');
+  dmgFloaty(def,dmg,isRanged);
   if(def.type!=='dragon') sndFx('hit');   // звук попадания (троттлинг общий)
   // дракон «даёт сдачу»: цель меняется на обидчика, кулдаун смены 4с (анти-кайт
   // двумя лучниками) — пока он не истёк, добивает текущего
@@ -893,6 +905,7 @@ function destroyEntity(e, killerPid){
     if(e.type==='dragon' && killerPid!=null && killerPid<2){
       addResource(killerPid,'i',DRAGON_REWARD.i); addResource(killerPid,'s',DRAGON_REWARD.s);
       floaty(e.x,e.y-46,'ДРАКОН УБИТ! +150⛏ +150🪨','#ffd77a');
+      G.stats[killerPid].dragons=(G.stats[killerPid].dragons||0)+1;   // достижение «Убийца дракона»
     }
   }
 }
@@ -1963,5 +1976,7 @@ function simTick(dt){
     const eco=pid=>{const p=G.players[pid];return p.res.w+p.res.s+p.res.i+p.res.f;};
     G.hist.push({t:Math.round(G.time), e0:Math.round(eco(0)), e1:Math.round(eco(1)), a0:armyCount(0), a1:armyCount(1)});
     while(G.hist.length>400) G.hist.shift();   // потолок памяти: 400 точек = ~час игры
+    // «в меньшинстве» — непрерывный стаж: армия противника больше моей (достижение Ф-8)
+    if(armyCount(0)<armyCount(1)) G._minorT=(G._minorT||0)+10; else G._minorT=0;
   }
 }
