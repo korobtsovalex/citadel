@@ -359,7 +359,7 @@ function newGame(diff){
   placeBanditCamp();
   placeTreasures();
   // стартовые здания бота чуть позже появятся по его логике
-  Game.sel=[]; Game.buildMode=null; Game.pendingCmd=null; Game.wallDrag=null;
+  Game.sel=[]; Game.buildMode=null; Game.pendingCmd=null;
   botApplyDifficulty(diff);
   botPickPersona();   // характер бота («Черепаха»/«Рывок»/«Жадина») — НЕ показываем:
                       // игроку предстоит вычислить его по поведению (как в живой разведке)
@@ -636,10 +636,8 @@ function initInput(){
       if(Game.buildMode){
         const t=screenToTile(mx,my);
         const b=tryPlaceHint(0,Game.buildMode,t.tx,t.ty);
-        // Стена: режим НЕ глушим — старт drag-цепочки (тяни ЛКМ — стена растёт
-        // по тайлам; Esc/ПКМ — отмена). Остальные постройки — как раньше.
-        if(Game.buildMode==='wall'){ Game.wallDrag={tx:t.tx,ty:t.ty}; }
-        else if(!e.shiftKey) Game.buildMode=null;
+        // Shift — остаться в режиме (ставить много подряд); без него — один клик = одна постройка
+        if(!e.shiftKey) Game.buildMode=null;
         refreshUI();
         return;
       }
@@ -658,20 +656,11 @@ function initInput(){
     const r=cv.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top;
     const t=screenToTile(mx,my);
     Game.hoverTile=(t.tx>=0&&t.ty>=0&&t.tx<MAP&&t.ty<MAP)?{tx:t.tx,ty:t.ty}:null;
-    // drag-стена: каждый новый тайл под курсором — следующая секция цепочки
-    if(Game.wallDrag && Game.buildMode==='wall' && Game.hoverTile){
-      const w=Game.wallDrag;
-      if(w.tx!==t.tx||w.ty!==t.ty){
-        if(tryPlace(0,'wall',t.tx,t.ty) && Game.sound) Game.sound.place();
-        w.tx=t.tx; w.ty=t.ty;
-      }
-    }
     if(Game.drag){ Game.drag.x1=mx; Game.drag.y1=my; }
   });
   window.addEventListener('mouseup', e=>{
     if(e.button===1){ Game.mPan=null; return; }
     if(e.button!==0) return;
-    if(Game.wallDrag){ Game.wallDrag=null; refreshUI(); return; }   // конец drag-стены
     if(Game.drag){
       const d=Game.drag; Game.drag=null;
       const r=cv.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top;
@@ -725,8 +714,6 @@ function initInput(){
   const tDist=ev=>{ const [a,b]=[ev.touches[0],ev.touches[1]]; return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY); };
   const tMid=ev=>{ const r=cv.getBoundingClientRect(),[a,b]=[ev.touches[0],ev.touches[1]]; return {x:(a.clientX+b.clientX)/2-r.left,y:(a.clientY+b.clientY)/2-r.top}; };
   const tClear=()=>{ tMode=null; tStart=null; pinch=null; clearTimeout(tTimer); };
-  // (Game.wallDrag чистится в tEnd/mouseup — он вне tClear, чтобы не ронять
-  //  мышиную drag-цепочку случайным touchcancel)
   // приказ «как ПКМ» в точке экрана (buildMode/patrol/attack/move — вся логика в issueCommand)
   const tCommand=(x,y)=>{ issueCommand({clientX:x,clientY:y,shiftKey:false,preventDefault(){}}); };
   cv.addEventListener('touchstart', e=>{
@@ -756,24 +743,10 @@ function initInput(){
       Game.cam.x=clamp(Game.cam.x,-cxm,cxm); Game.cam.y=clamp(Game.cam.y,-300,cym);
       return;
     }
-    // свайп стеной: каждый новый тайл под пальцем — следующая секция цепочки
-    if(tMode==='wallDrag'){
-      if(Game.buildMode!=='wall'||!Game.wallDrag) return;
-      const wp=tPos(e), wt=screenToTile(wp.x,wp.y), w=Game.wallDrag;
-      if(w.tx!==wt.tx||w.ty!==wt.ty){ if(tryPlace(0,'wall',wt.tx,wt.ty)&&Game.sound)Game.sound.place(); w.tx=wt.tx; w.ty=wt.ty; }
-      return;
-    }
     if(tMode!=='pending') return;
     const p=tPos(e);
     if(Math.hypot(p.x-tStart.x,p.y-tStart.y)<=TAP_SLOP) return;   // ещё в пределах тапа
     clearTimeout(tTimer);
-    if(Game.buildMode==='wall'){
-      // старт свайпа стеной: ставим первую секцию, дальше — по движению пальца
-      tMode='wallDrag';
-      const t=screenToTile(p.x,p.y); Game.wallDrag={tx:t.tx,ty:t.ty};
-      if(tryPlaceHint(0,'wall',t.tx,t.ty)&&Game.sound)Game.sound.place();
-      return;
-    }
     tMode='box';                                                  // начали вести рамку
     Game.drag={x0:tStart.x,y0:tStart.y,x1:p.x,y1:p.y, added:false};
   }, {passive:false});
@@ -785,8 +758,6 @@ function initInput(){
       boxSelect(d, false, false);
       if(Game.sound && Game.sel.length) Game.sound.select();
       refreshUI();
-    } else if(tMode==='wallDrag'){
-      Game.wallDrag=null; refreshUI();   // конец свайпа стеной (режим остаётся для нового свайпа)
     } else if(tMode==='pending' && tStart){      // короткий тап = левый клик
       const p=tStart;
       if(Game.pendingCmd==='patrol'){ doPatrol(p.x,p.y); }
@@ -797,7 +768,7 @@ function initInput(){
     tClear();
   };
   cv.addEventListener('touchend', tEnd, {passive:false});
-  cv.addEventListener('touchcancel', e=>{ Game.wallDrag=null; tClear(); }, {passive:false});
+  cv.addEventListener('touchcancel', e=>{ tClear(); }, {passive:false});
 
   // мини-карта
   const mm=document.getElementById('minimap');
@@ -821,7 +792,7 @@ function initInput(){
     if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){ Game.keys[k]=true; e.preventDefault(); }
     if(k==='escape'){
       if(Game.running){ togglePause(); return; }   // Esc в бою — окно настроек + пауза
-      Game.buildMode=null; Game.pendingCmd=null; Game.wallDrag=null; refreshUI();
+      Game.buildMode=null; Game.pendingCmd=null; refreshUI();
     }
     if(k==='f' && !Game.paused && Game.activeTab==='econ'){ Game.buildMode=(Game.buildMode==='farm'?null:'farm'); refreshUI(); }
     // R — поворот стены/ворот на 90° (в режиме установки — призрак, иначе — выбранную стену)
