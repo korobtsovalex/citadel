@@ -429,10 +429,9 @@ const UNIT_REQ = {spearman:'barracks', archer:'barracks', swordsman:'barracks', 
 
 /* ================= СНАБЖЕНИЕ АРМИИ (очки найма) =================
    Армия ограничена не только едой/жильём: «снабжение» растёт со временем
-   (+1 каждые SUPPLY_INTERVAL секунд партии) и щедрее от трофеев сундуков
-   (+SUPPLY_CHEST за вскрытый). Ранний «олл-ин» и поздние орды из 200 юнитов
-   одинаково невозможны; тяжёлые юниты стоят дороже лёгких. */
-const SUPPLY_BASE=10, SUPPLY_INTERVAL=30, SUPPLY_MAX=30, SUPPLY_CHEST=3;
+   (+1 каждые SUPPLY_INTERVAL секунд партии). Ранний «олл-ин» и поздние орды
+   из 200 юнитов одинаково невозможны; тяжёлые юниты стоят дороже лёгких. */
+const SUPPLY_BASE=10, SUPPLY_INTERVAL=30, SUPPLY_MAX=30;
 const SUPPLY_COST={spearman:1, archer:1, swordsman:2, ram:3, catapult:3, medic:2};
 function supplyCap(pid){
   const bonus=(G.players[pid]&&G.players[pid].supplyBonus)||0;
@@ -1293,12 +1292,11 @@ function banditCampTick(dt){
 }
 
 /* ================= СУНДУКИ СОКРОВИЩ (третья нейтральная цель) =================
-   На карте 2 сундука (точечно-симметрично). Своя боевая единица стоит у сундука
-   (в радиусе CHEST_R) непрерывно CHEST_HOLD секунд — крышка взлетает: разовый
-   куш (+300 еды, +2 к снабжению армии на весь матч) и сундук пуст. Враг встал
-   рядом — стойка обнуляется, делёж «кто первый дошёл и удержал». Не воюют,
-   только «топчут поляну» — спарринг за место, а не за HP. */
-const CHEST_R=1.8, CHEST_HOLD=6, CHEST_YIELD={w:100,s:100,i:50,f:250};
+   На карте 2 сундука (точечно-симметрично). Стоит ЛЮБОМУ вашему юниту КОСНУТЬСЯ
+   сундука — он сразу переключается на кадр «открыт», через 0.5с исчезает с
+   золотой вспышкой, а подобравшему начисляется +150⛏ +150🪨. Кто первый дотронулся
+   — тот и забрал: сундук исчезает навсегда. */
+const CHEST_R=0.8, CHEST_GONE=0.5, CHEST_YIELD={i:150,s:150};
 function placeTreasures(){
   G.treasures=[];
   const k0=b0(0), k1=b0(1);
@@ -1319,34 +1317,34 @@ function placeTreasures(){
   }
   for(const s of spots){
     const p=tileToPx(s.tx,s.ty);
-    G.treasures.push({tx:s.tx, ty:s.ty, x:p.x, y:p.y+TH/2, holdPid:null, hold:0, opened:false, openT:0});
+    G.treasures.push({tx:s.tx, ty:s.ty, x:p.x, y:p.y+TH/2, opened:false, openT:0});
   }
 }
 function treasureTick(dt){
   for(const c of G.treasures){
-    if(c.opened){ c.openT+=dt; continue; }
-    let c0=0,c1=0;
-    for(const u of G.units){
-      if(u.hp<=0||u.owner>1||u.garrisonB) continue;
-      if(Math.hypot(u.x-c.x,u.y-c.y)>CHEST_R*TILEPX) continue;
-      if(u.owner===0)c0++; else if(u.owner===1)c1++;
-    }
-    if(c0>0&&c1>0){ c.holdPid=null; c.hold=0; }
-    else if(c0>0||c1>0){
-      const pid=c0>0?0:1;
-      if(c.holdPid!==pid){ c.holdPid=pid; c.hold=0; }
-      c.hold+=dt;
-      if(c.hold>=CHEST_HOLD){
-        c.opened=true; c.openT=0;
-        const p=G.players[pid];
-        for(const k in CHEST_YIELD) addResource(pid,k,CHEST_YIELD[k]);
-        p.supplyBonus=(p.supplyBonus||0)+SUPPLY_CHEST;
-        floaty(c.x,c.y-52,'СУНДУК ОТКРЫТ!','#ffd77a');
-        floaty(c.x,c.y-30,'+300🍞 +100🪵 +100🪨 +50⛏  +2 к снабжению','#b6ff9b');
-        sndFx('coin');
+    if(c.opened){                          // «открыт»: 0.5с кадр f1, затем исчезает
+      c.openT+=dt;
+      if(c.openT>=CHEST_GONE && !c.gone){
+        c.gone=true;
+        G.booms.push({x:c.x,y:c.y-8,t:0});   // та же вспышка/дым, что у ядер
       }
-    } else { c.holdPid=null; c.hold=0; }
+      continue;
+    }
+    // подбор по касанию: любой живой негарнизонный юнит в радиусе — забрал
+    for(const u of G.units){
+      if(u.hp<=0||u.owner>1||u.garrisonB||isBuilding(u)) continue;
+      if(Math.hypot(u.x-c.x,u.y-c.y)>CHEST_R*TILEPX) continue;
+      c.opened=true; c.openT=0;
+      addResource(u.owner,'i',CHEST_YIELD.i);
+      addResource(u.owner,'s',CHEST_YIELD.s);
+      floaty(c.x,c.y-52,'СУНДУК ПОДОБРАН!','#ffd77a');
+      floaty(c.x,c.y-30,'+150⛏ +150🪨','#b6ff9b');
+      sndFx('coin');
+      break;
+    }
   }
+  // исчезнувшие сундуки убираем из списка (после отыгрыша вспышки)
+  G.treasures=G.treasures.filter(c=>!c.gone);
 }
 
 /* ================= КУЗНИЦА: апгрейды =================

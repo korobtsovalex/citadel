@@ -79,26 +79,37 @@ G.players[0].peasantTimer=1e9; G.players[1].peasantTimer=1e9;
   r.push((h2.hp===h2.maxHp?'PASS':'FAIL:hp='+h2.hp)+' 13 wounded unit fully healed then left alone');
   destroyEntity(foe,null); }
 
-/* ---- 14. СУНДУК: стойка своих открывает, награда один раз, враг мешает ---- */
+/* ---- 14. СУНДУК: касание подбирает, кадр Open 0.5с, вспышка, +150⛏+150🪨 ---- */
 { placeTreasures();
-  const c=G.treasures[0];
   r.push((G.treasures.length>=1?'PASS':'FAIL:no chest placed')+' 14 treasure placed on the map');
-  // враг встал рядом — прогресс не копится вообще (hold: стоят, не дерутся)
-  const en=addUnit(1,'spearman',c.tx+1.4,c.ty,null); en.order={kind:'hold',tx:c.tx+1.4,ty:c.ty};
-  const me=addUnit(0,'spearman',c.tx,c.ty,null); me.order={kind:'hold',tx:c.tx,ty:c.ty};
-  for(let i=0;i<CHEST_HOLD*30+60;i++) simTick(1/30);
-  r.push((!c.opened?'PASS':'FAIL:opened with foe contesting')+' 15 contested chest stays shut');
-  destroyEntity(en,null);
-  // теперь только свои — удерживаем и ждём
-  for(let i=0;i<(CHEST_HOLD+2)*30;i++) simTick(1/30);
-  r.push((c.opened?'PASS':'FAIL:hold='+c.hold.toFixed(1))+' 16 uncontested hold opens the chest');
-  const bonus=G.players[0].supplyBonus, f0=G.players[0].res.f;
-  r.push((bonus===SUPPLY_CHEST?'PASS':'FAIL:bonus='+bonus)+' 17 chest grants +'+SUPPLY_CHEST+' supply bonus');
-  r.push((supplyCap(0)>=SUPPLY_BASE+SUPPLY_CHEST?'PASS':'FAIL:cap='+supplyCap(0))+' 18 supply cap reflects the bonus');
-  // повторного вскрытия нет: еда больше не капает с сундука
-  for(let i=0;i<600;i++) simTick(1/30);
-  r.push((G.players[0].res.f<=f0+1?'PASS':'FAIL:res +'+(G.players[0].res.f-f0))+' 19 opened chest pays only once');
-  destroyEntity(me,null); }
+  const c=G.treasures[0];
+  // в радиусе касания ещё никого — сундук закрыт
+  const far=addUnit(0,'spearman',c.tx+3,c.ty,null); far.order={kind:'hold',tx:c.tx+3,ty:c.ty};
+  for(let i=0;i<60;i++) simTick(1/30);
+  r.push((!c.opened?'PASS':'FAIL:opened untouched')+' 15 chest stays closed until touched');
+  // касаемся — мгновенный подбор
+  const i0=G.players[0].res.i, s0=G.players[0].res.s;
+  far.x=c.x; far.y=c.y; simTick(1/30);
+  r.push((c.opened&&c.openT===0?'PASS':'FAIL:open='+c.opened) + ' 16 touching the chest opens it at once');
+  r.push((G.players[0].res.i===i0+150&&G.players[0].res.s===s0+150?'PASS':'FAIL:i+'+(G.players[0].res.i-i0)+' s+'+(G.players[0].res.s-s0))+' 17 pickup pays +150 iron +150 stone');
+  // 0.5с кадр «открыт», затем вспышка и исчезновение
+  for(let i=0;i<Math.round((CHEST_GONE-0.1)*30);i++) simTick(1/30);
+  r.push((G.treasures.includes(c)&&!c.gone?'PASS':'FAIL:gone early')+' 18 open frame holds for 0.5s');
+  for(let i=0;i<10;i++) simTick(1/30);
+  r.push((c.gone&&!G.treasures.includes(c)?'PASS':'FAIL:still there')+' 19 chest disappears after 0.5s');
+  r.push((G.booms.some(b=>Math.hypot(b.x-c.x,b.y-(c.y-8))<2)?'PASS':'FAIL:no flash')+' 20 disappearance spawns a gold flash');
+  // повторного подбора нет: сундук убран, второй юнит ничего не получит
+  const i1=G.players[0].res.i;
+  const second=addUnit(0,'spearman',c.tx,c.ty,null);
+  for(let i=0;i<60;i++) simTick(1/30);
+  r.push((G.players[0].res.i===i1?'PASS':'FAIL:double pickup')+' 21 gone chest pays nobody again');
+  // вражеский юнит тоже может подобрать СВОЙ трофей — симметрично
+  const c2=G.treasures.length?G.treasures[0]:null;
+  if(c2){ const e0=G.players[1].res.i; const foe=addUnit(1,'spearman',c2.tx,c2.ty,null);
+    for(let i=0;i<3;i++) simTick(1/30);
+    r.push((G.players[1].res.i===e0+150?'PASS':'FAIL:bot pickup')+' 22 enemy unit picks its side symmetrically'); }
+  else r.push('PASS  22 (only one chest on this map — symmetry skipped)');
+  destroyEntity(far,null); if(second) destroyEntity(second,null); }
 
 console.log(r.join('\\n'));
 if(r.filter(x=>x.startsWith('FAIL')).length) process.exit(1);

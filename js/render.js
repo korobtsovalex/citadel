@@ -692,9 +692,9 @@ function drawSiegeCamp(ctx,rt,assault){
   ctx.fillStyle='#ffd77a';
   ctx.beginPath(); ctx.ellipse(x+16,y-2.5,2*fl,3.5*fl,0,0,Math.PI*2); ctx.fill();
 }
-/* Сундук сокровищ: закрытый (f0) ждёт; как только свои удержали CHEST_HOLD —
-   крышка взлетает (f1) навсегда, из-под неё поблёскивает золото. Пока идёт
-   стойка — над сундуком дуга прогресса (как у флага каменоломни). */
+/* Сундук сокровищ: закрытый (f0) ждёт; как только свой коснулся — крышка
+   взлетает (f1), и через 0.5с сундук исчезает с золотой вспышкой (G.booms),
+   поэтому здесь просто кадр «открыт» до момента исчезновения. */
 function drawTreasure(ctx,c){
   const w=30;
   const img=imgOf(c.opened?'treasure_f1':'treasure_f0');
@@ -706,15 +706,6 @@ function drawTreasure(ctx,c){
   } else {
     ctx.fillStyle='#8a5a2b'; ctx.fillRect(c.x-w/2,c.y-16,w,16);
     ctx.fillStyle='#d8a53a'; ctx.fillRect(c.x-w/2,c.y-6,w,3);
-  }
-  // поблёскивание золота у открытого сундука
-  if(c.opened){
-    const tw=Math.abs(Math.sin(G.time*2.2));
-    ctx.fillStyle='rgba(255,225,130,'+(0.25+0.35*tw).toFixed(2)+')';
-    ctx.beginPath(); ctx.arc(c.x,c.y-w*0.28,w*0.16,0,Math.PI*2); ctx.fill();
-  } else if(c.holdPid!==null && c.hold>0){
-    ctx.strokeStyle=c.holdPid===0?'#7fd4ff':'#ff9d8f'; ctx.lineWidth=3;
-    ctx.beginPath(); ctx.arc(c.x,c.y-w*0.62,10,-Math.PI/2,-Math.PI/2+Math.PI*2*clamp(c.hold/CHEST_HOLD,0,1)); ctx.stroke();
   }
 }
 /* ---------- плашка фазы партии (ОСАДА / прорыв / снятие осады) ---------- */
