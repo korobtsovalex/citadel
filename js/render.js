@@ -5,7 +5,7 @@ const RENDER = {
   // GOFF.x = половина ширины ромба карты + запас; для MAP=52: 52*32+102 = 1766
   canvas:null, ctx:null, ground:null, GOFF:{x:MAP*TW/2+102, y:40},
   mini:null, mctx:null, miniT:0,
-  unitH:{peasant:34, spearman:46, archer:37, swordsman:46, ram:42, catapult:42, dragon:90, medic:40},   // лучник −20%
+  unitH:{peasant:34, spearman:46, archer:37, swordsman:46, ram:42, catapult:42, dragon:90, medic:32},   // лучник −20%; лекарь мельче всех бойцов
 };
 
 function initRender(){

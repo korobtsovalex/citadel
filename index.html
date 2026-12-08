@@ -6,7 +6,7 @@
 <title>Цитадель</title>
 <link rel="icon" type="image/png" sizes="192x192" href="favicon.png">
 <link rel="icon" type="image/x-icon" href="favicon.ico">
-<link rel="stylesheet" href="css/style.css?v=100">
+<link rel="stylesheet" href="css/style.css?v=101">
 </head>
 <body>
 <div id="game">
@@ -43,7 +43,7 @@
   <div id="startScreen" class="overlay">
     <div class="panelBox">
       <h1>⚔ ЦИТАДЕЛЬ ⚔</h1>
-      <p class="sub">RTS 1&nbsp;на&nbsp;1 · уничтожьте Донжон противника · <span id="startVer"></span></p>
+      <p class="sub">RTS 1&nbsp;на&nbsp;1 · уничтожьте Донжон противника</p>
       <div class="diffRow">
         <button class="diffBtn sel" data-diff="easy">Лёгкий бот</button>
         <button class="diffBtn" data-diff="normal">Нормальный</button>
@@ -64,20 +64,22 @@
         <label class="chkLbl"><input type="checkbox" id="riverChk" checked> Река с бродами</label>
         <label class="chkLbl"><input type="checkbox" id="soundChk" checked> Звук</label>
       </div>
-      <div class="help">
-        <b>Управление:</b><br>
-        ЛКМ — выделение рамкой / постройка · ПКМ — приказ (движение / атака)<br>
-        Сенсор: тап — выделение · рамка — выделить · долгое нажатие — приказ · два пальца — камера<br>
-        WASD / стрелки — камера · колесо — масштаб · Esc — меню/пауза · R — поворот стены<br>
-        Стену можно тянуть: выберите Стену и ведите мышь/палец — цепочка секций.<br>
-        Юниты получают ранги за убийства · Ночью обзор меньше, а драконы чаще · У противника свой характер.<br>
-        Ферма строится на плодородной земле, лесопилка — у леса,<br>
-        каменоломня — у скал, рудник — у железной жилы.<br>
-        Строить можно только рядом со своим крестьянином — не дальше 5 клеток.<br>
-        Боевые улучшения (закалка/топоры/кладкая) открывает Кузница.<br>
-        Найм ограничен снабжением ⚔ — растёт со временем партии.<br>
-        Лекарь (наём в Лагере) лечит раненых. Сундук сокровищ достаточно коснуться: +150⛏ +150🪨.
-      </div>
+      <details class="help">
+        <summary>Управление и правила</summary>
+        <div class="helpBody">
+          ЛКМ — выделение рамкой / постройка · ПКМ — приказ (движение / атака)<br>
+          Сенсор: тап — выделение · рамка — выделить · долгое нажатие — приказ · два пальца — камера<br>
+          WASD / стрелки — камера · колесо — масштаб · Esc — меню/пауза · R — поворот стены<br>
+          Стену можно тянуть: выберите Стену и ведите мышь/палец — цепочка секций.<br>
+          Юниты получают ранги за убийства · Ночью обзор меньше, а драконы чаще · У противника свой характер.<br>
+          Ферма строится на плодородной земле, лесопилка — у леса,<br>
+          каменоломня — у скал, рудник — у железной жилы.<br>
+          Строить можно только рядом со своим крестьянином — не дальше 5 клеток.<br>
+          Боевые улучшения (закалка/топоры/кладкая) открывает Кузница.<br>
+          Найм ограничен снабжением ⚔ — растёт со временем партии.<br>
+          Лекарь (наём в Лагере) лечит раненых. Сундук сокровищ достаточно коснуться: +150⛏ +150🪨.
+        </div>
+      </details>
       <p id="assetStatus" role="status">Загрузка графики…</p>
       <button id="startBtn" disabled aria-describedby="assetStatus">В БОЙ!</button>
       <div class="sizeRow" id="missionRow">
@@ -91,6 +93,7 @@
         <button class="diffBtn missionBtn challenge" data-mission="holdHard" disabled>5 волн · сложный</button>
       </div>
       <button id="retryAssetsBtn" hidden>Повторить загрузку</button>
+      <span id="startVer" class="buildVer"></span>
     </div>
   </div>
 
@@ -135,12 +138,12 @@
   </div>
 </div>
 
-<script src="assets/manifest.js?v=100"></script>
-<script src="js/core.js?v=100"></script>
-<script src="js/sim.js?v=100"></script>
-<script src="js/bot.js?v=100"></script>
-<script src="js/render.js?v=100"></script>
-<script src="js/ui.js?v=100"></script>
-<script src="js/main.js?v=100"></script>
+<script src="assets/manifest.js?v=101"></script>
+<script src="js/core.js?v=101"></script>
+<script src="js/sim.js?v=101"></script>
+<script src="js/bot.js?v=101"></script>
+<script src="js/render.js?v=101"></script>
+<script src="js/ui.js?v=101"></script>
+<script src="js/main.js?v=101"></script>
 </body>
 </html>

@@ -106,6 +106,7 @@ html,body { width:100%; height:100%; overflow:hidden; background:#101418; font-f
 /* стартовое окно шире остальных на 40% (560px → 784px): подсказок и настроек много */
 #startScreen .panelBox { max-width:784px; }
 .panelBox {
+  position:relative;   /* для номера сборки в углу (.buildVer) */
   background:linear-gradient(#3a2d1c,#221708); border:3px solid #8a6a3a; border-radius:16px;
   padding:34px 44px; color:#f0e2c0; text-align:center; max-width:560px; box-shadow:0 10px 40px rgba(0,0,0,.8);
 }
@@ -139,6 +140,21 @@ html,body { width:100%; height:100%; overflow:hidden; background:#101418; font-f
 }
 .diffBtn.sel { background:linear-gradient(#a8752f,#7a5220); border-color:#ffd77a; color:#fff; }
 .help { font-size:13px; line-height:1.6; color:#d8c9a0; background:rgba(0,0,0,.25); border-radius:8px; padding:12px 14px; margin-bottom:20px; text-align:left; }
+/* «Управление и правила» — разворачиваемый блок (свёрнут по умолчанию), чтобы
+   стартовое окно не распухало от длинной справки; номер сборки — внизу справа */
+details.help { padding:0; overflow:hidden; }
+details.help > summary {
+  cursor:pointer; list-style:none; padding:10px 14px; font-weight:bold; color:#ffd77a;
+  user-select:none; }
+details.help > summary::-webkit-details-marker { display:none; }
+details.help > summary::before { content:'▸'; display:inline-block; margin-right:8px; transition:transform .15s ease; }
+details.help[open] > summary::before { transform:rotate(90deg); }
+details.help > summary:hover { color:#fff; }
+/* содержимое без собственного верхнего отступа: заголовок уже дал воздух */
+details.help:not([open]) { margin-bottom:20px; }
+details.help[open] { padding-bottom:12px; }
+details.help .helpBody { padding:0 14px; }
+.buildVer { position:absolute; right:14px; bottom:8px; font-size:12px; color:#9c8f72; letter-spacing:.5px; }
 #assetStatus { color:#cbbe9f; margin-bottom:12px; }
 #startBtn, #restartBtn, #retryAssetsBtn {
   background:linear-gradient(#b8892f,#8a5f1c); border:2px solid #ffd77a; border-radius:10px;
