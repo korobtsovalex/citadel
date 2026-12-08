@@ -1624,6 +1624,25 @@ function findNearestEnemyBuilding(u, rTiles){
   }
   return best;
 }
+// сколько атакующих УЖЕ долбят эту постройку (для размазывания штурма по фронту)
+function assignedAttackers(bid){ let n=0; for(const u of G.units) if(u.hp>0&&u.order.kind==='attack'&&u.order.tid===bid) n++; return n; }
+/* «Упёрся — ломи»: цель за кольцом стены недостижима (пути нет). Ближайшее
+   ДОСТИЖИМОЕ вражеское здание (проходимость проверяем настоящим поиском пути)
+   + штраф за каждого уже атакующего — толпа размазывается по фронту, а не
+   бурит одну секцию все вместе и не осциллирует «нет пути → стой → снова нет». */
+function blockedEngageTarget(u){
+  const s=uTile(u); let best=null,bs=1e18;
+  for(const b of G.buildings){
+    if(b.owner===u.owner||b.hp<=0||b===u.target) continue;
+    const c=buildingCenter(b); const d=Math.hypot(u.x-c.x,u.y-c.y);
+    if(d>12*TILEPX) continue;
+    const sc=d+assignedAttackers(b.id)*2.2*TILEPX;
+    if(sc>=bs) continue;
+    if(!findPath(Math.round(s.x),Math.round(s.y),b.tx,b.ty,u.owner)) continue;   // окружен изнутри — не цель
+    bs=sc; best=b;
+  }
+  return best;
+}
 // цель для attack-move по приоритету: 1) воины 2) боевые башни 3) крестьяне 4) прочие здания
 function pickAttackTarget(u, rUnits, rBuild){
   let war=null,warD=1e18, pes=null,pesD=1e18, tow=null,towD=1e18, bld=null,bldD=1e18;
@@ -1814,7 +1833,22 @@ function combatTick(u, dt, famine){
     if(!u.path||!u.path.length){ u.pathTimer=0.4; }
     stepAlong(u,dt,speed); return;
   }
-  if(o.kind==='move'||o.kind==='amove'){ if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u); if(stepAlong(u,dt,speed)) u.order={kind:'idle'}; return; }
+  if(o.kind==='move'||o.kind==='amove'){
+    if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u);
+    if(!u.path||!u.path.length){
+      // «Упёрся — ломи»: у attack-move цель за стеной (пути НЕТ). Раньше юнит
+      // впадал в idle и толпа столпилась у замка, ничего не ломая. Теперь —
+      // крушим ближайшее ДОСТИЖИМОЕ вражеское здание; штраф за «уже долбящих»
+      // размазывает штурм по фронту стены, а не бурит одну секцию.
+      if(o.kind==='amove' && (u._blkT||0)<=0){
+        const bt=blockedEngageTarget(u);
+        if(bt){ u.order={kind:'attack', tid:bt.id}; u.target=bt; u.path=null; u.needsPath=true; return; }
+        u._blkT=1;   // ничего достижимого вокруг — присмотреться через секунду
+      }
+      u.order={kind:'idle'}; return;
+    }
+    if(stepAlong(u,dt,speed)) u.order={kind:'idle'}; return;
+  }
   if(o.kind==='gather'){ if(u.needsPath||!u.path||u.pathTimer<=0) ensurePath(u); if(stepAlong(u,dt,speed)){u.order={kind:'idle'};} return; }
   // ОСАДНЫЙ ЛАГЕРЬ: марш к точке сбора; на месте — стоянка, в наступление сами
   // не идём (в отличие от 'stand'), но на удар отвечаем (см. applyHit)
@@ -2042,6 +2076,7 @@ function unitTick(u, dt){
   const pl=G.players[u.owner]||NEUTRAL;   // нейтралы (owner=2) без экономики — заглушка
   const famine=pl.res.f<=0;
   u.animT+=dt; u.atkCd-=dt; u.pathTimer-=dt;
+  if(u._blkT>0) u._blkT-=dt;   // троттлинг «упёрся — ломи» (см. amove-обработчик)
   // ДРАКОН: полёт по прямой игнорирует местность, стены и расталкивание
   if(u.flying){ dragonTick(u,dt); u.frame=frameOf(u); return; }
   // здание построили поверх юнита (или втолкнули) — вытолкнуть на свободную клетку
