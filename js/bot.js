@@ -370,10 +370,10 @@ function botCheckState(){
   if(st!==G.bot.state){
     G.bot.state=st;
     if(st==='attack'){
-      // разумный штурм: каждому юниту своя роль и своя точка атаки.
-      // Когда ОСАДА возможна (лагерь + время), армию НЕ бросаем сразу —
-      // волну ведёт botSiegeTick: сбор лагерем, предупреждение, общий штурм.
-      if(!(botHasBuilt('siege') && G.time>=(G.bot.siegeFirst||SIEGE_FIRST))) botAssignAttack(botArmy());
+      // разумный штурм: если бот играет ОСАДОЙ (профиль buildSiege) — армия НЕ
+      // бросается сразу: волну ведёт botSiegeTick (сбор лагерем, рог, общий
+      // штурм). Без осадного профиля (easy) — прежний общий штурм.
+      if(!G.bot.buildSiege) botAssignAttack(botArmy());
     } else if(st==='defense'){
       // дом под ударом — осадный лагерь сворачиваем (штурм уже в деле — тот продолжается)
       if(G.siege && G.siege.phase==='rally'){ G.siege.phase='none'; G.siege.rally=null; }
@@ -410,6 +410,17 @@ function botThinkEcon(){
   if(p.res.w>=30 && totalSouls(1)>=p.popMax-1){ if(botBuildOrTrain('house')) return true; }
   if(!botHasBuilt('barracks') && p.res.w>=80 && p.res.s>=40){ if(botBuildOrTrain('barracks')) return true; }
   if(countBuilt(1,'ironsite')<1 && p.res.w>=60 && p.res.s>=30){ if(botBuildOrTrain('ironsite')) return true; }
+  // Осадный лагерь — сердце осадных волн (ТЗ-4/багфикс): раньше строился только
+  // в botThinkAttack в самом конце приоритетов, куда управление почти никогда
+  // не доходило (найм всегда срабатывал раньше). Лагерь не строился → botSiegeTick
+  // не мог начать волну → ни волн, ни штурмов; вызов «5 волн» был непроходим.
+  // Строим сразу после военной базы и ДО «Черепахиных» стен: иначе личностные
+  // стены съедают весь камень, и лагерь не появляется никогда. tryPlace сам
+  // откажет не по средствам — строка не блокирует прочие дела до готовности.
+  // Условие — ЛЮБОЙ лагерь (в т.ч. недостроенный): botHasBuilt считает готовые,
+  // а лагерь строится 20с — натыкали бы полдюжины.
+  const siegeAny=G.buildings.some(b=>b.owner===1&&b.type==='siege');
+  if(G.bot.buildSiege && !siegeAny && botHasBuilt('barracks')){ if(botBuildOrTrain('siege')) return true; }
   // «Черепаха»/«Жадина» крепят периметр ЗАРАНЕЕ (прежний бот латает стены лишь после пролома)
   if(b.wantWalls && countBuilt(1,'wall')<6 && p.res.s>=20 && p.res.w>=10){ if(botBuildOrTrain('wall')) return true; }
   // склад при заполнении
@@ -541,9 +552,10 @@ function botControl(){
       // получают новую роль/точку атаки
       if(s.phase==='assault' && idle.length) botAssignAttack(idle);
     } else if(idle.length){
-      // классика без осадной машины (ранняя партия, нет Лагеря) — как раньше;
-      // если осада возможна — ждём роста армии для волны, по одному не лезем
-      if(botHasBuilt('siege') && G.time>=(G.bot.siegeFirst||SIEGE_FIRST)){
+      // осадный профиль (или лагерь уже стоит) и время волны настало — армия
+      // собирается у базы и ЖДЁТ волну; волной командует botSiegeTick.
+      // siegeFirst может быть выставлен в 0 (миссии) — «или» съело бы нуль.
+      if((G.bot.buildSiege||botHasBuilt('siege')) && G.time>=(G.bot.siegeFirst!=null?G.bot.siegeFirst:SIEGE_FIRST)){
         const bk=b0(1);
         if(bk){ const p=botFreeAround(bk.tx-2,bk.ty-2); for(const u of idle) issueHold(u,p); }
       } else botAssignAttack(idle);
