@@ -332,6 +332,7 @@ function missionHide(){ document.getElementById('missionPanel').classList.add('h
 let _msig='';
 function missionRefreshPanel(){
   const M=Game.mission; const el=document.getElementById('missionPanel');
+  if(G && G.duelMode){ refreshDuelPanel(); return; }   // «Дюэль»: панель комментатора
   if(Game.surv && G){   // режим «Выживание»: своя панель вместо целей сценария
     const S=Game.surv;
     const sig=S.round+'|'+S.score+'|'+(S.phase==='prep'?Math.ceil(S.timer):'x');
@@ -490,10 +491,64 @@ function survivalPanel(M){
     '<div class="mGoal">Очки: <b>'+S.score+'</b>'+(best?' · рекорд <b>'+best.score+'</b>':'')+'</div>';
 }
 
+/* ================= РЕЖИМ «ДЮЭЛЬ БОТОВ» =================
+   Зрелищный бой двух ИИ: стороны получают сложности/личности случайно (или
+   заданы), мы — наблюдатели: камера, пауза, скорость работают, приказы — нет.
+   Мотор (bot.js) сторонне-параметрический: updateBot в duelMode прогоняет
+   каждый мозг СВОИМ шагом (G.bot = текущий мозг; botMe()/botFoe()/botSiege()
+   дают его сторону). Туман наблюдателя — карта открыта целиком: смотреть
+   интереснее, а контрпики ИИ честно видят состав друг друга. */
+function startDuel(d0,d1,p0,p1){
+  newGame('normal');
+  const diffs=['easy','normal','hard'];
+  d0 = d0 && BOT_DIFF[d0] ? d0 : diffs[ri(0,2)];
+  d1 = d1 && BOT_DIFF[d1] ? d1 : diffs[ri(0,2)];
+  // два мозга: у каждого своя сторона, враг и осадная машина; мозг p1 делит
+  // G.siege с игрой (старые пути чтения не плодим)
+  const s0={phase:'none', rally:null, timer:0, warned:false, wave:0, nextWave:0};
+  const M0={pid:0, me:0, foe:1, state:'econ', timer:0, siege:s0};
+  const M1={pid:1, me:1, foe:0, state:'econ', timer:0, siege:G.siege};
+  G.brains=[M1,M0];
+  G.duelMode=true;
+  G.players[0].isBot=true;
+  G.players[0].name='Синяя'; G.players[1].name='Красная';
+  G.dragonTimer=1e9;   // драконы выключены: чистый тактический бой
+  G.bot=M0; botApplyDifficulty(d0); G.bot.persona=(p0&&BOT_PERSONAS[p0])?p0:null; botPickPersona();
+  G.bot=M1; botApplyDifficulty(d1); G.bot.persona=(p1&&BOT_PERSONAS[p1])?p1:null; botPickPersona();
+  // gatherMult обеих сторон — из их профилей (второй apply обнулил бы первый)
+  for(const br of G.brains) G.players[br.me].gatherMult=br.gatherMult||1;
+  Game.duel={d:[d0,d1],p:[M0.persona,M1.persona]};
+  // наблюдательский туман: всё открыто (и fogExplored, и fogVisible — рендер
+  // и мини-карта работают без изменений)
+  for(const pid of [0,1]){ G.players[pid].fogExplored.fill(1); G.players[pid].fogVisible.fill(1); }
+  Game.mission=null; Game.surv=null; Game.sel=[];
+  missionShow(); missionRefreshPanel();
+  const p0n=BOT_PERSONAS[M0.persona].name, p1n=BOT_PERSONAS[M1.persona].name;
+  banner('ДЮЭЛЬ: Синяя («'+p0n+'») против Красной («'+p1n+'»)','#c79bf2',6);
+}
+/* Панель комментатора: армии, донжоны, осады обеих сторон — раз в секунду. */
+function refreshDuelPanel(){
+  const el=document.getElementById('missionPanel');
+  if(!G || !G.duelMode){ return; }
+  const M0=G.brains[0]&&G.brains[0].me===0?G.brains[0]:G.brains[1];
+  const M1=G.brains[0]===M0?G.brains[1]:G.brains[0];
+  const side=(br,clr,name)=>{
+    const k=b0(br.me); const hp=k?Math.round(100*k.hp/k.maxHp):0;
+    const s=br.siege; const sTxt=s.phase==='assault'?' · ШТУРМ':(s.phase==='rally'?' · осада':'');
+    return `<div class="mGoal" style="color:${clr}"><b>${name}</b> «${BOT_PERSONAS[br.persona]?BOT_PERSONAS[br.persona].name:'?'}»`+
+      ` — армия <b>${armyCount(br.me)}</b> · донжон <b>${hp}%</b>${sTxt}</div>`;
+  };
+  el.innerHTML='<div class="mHead">Дюэль ботов · '+fmtTime(G.time)+'</div>'+
+    side(M0,'#59b7ff','Синяя')+side(M1,'#ff8c7a','Красная');
+  el.classList.remove('hidden');
+}
+
 /* ---------- старт матча ---------- */
 function newGame(diff){
   Game.mission=null;   // обычный бой — без сценарных целей
   Game.surv=null;      // и без режима «Выживание» (ставит startSurvival)
+  Game.duel=null;
+  if(G) G.duelMode=false;   // «Дюэль» включившись в старом матче, не должна течь в новый
   Game.difficulty=diff;
   setMapSize(Game.mapSize||'medium');   // размер выбран на стартовом экране
   const map=genMap();
@@ -716,6 +771,20 @@ function onGameOver(){
   document.getElementById('endTitle').textContent=win?'ПОБЕДА':'ПОРАЖЕНИЕ';
   document.getElementById('endTitle').style.color=win?'#8be08b':'#ff7a6b';
   const s=G.stats[0];
+  // «Дюэль ботов»: своя сводка — кто победил и чем; общие рекорды не трогаем
+  if(G.duelMode){
+    const M=G.brains.find(b=>b.me===G.winner), L=G.brains.find(b=>b.me!==G.winner);
+    const nm=pid=>pid===0?'СИНЯЯ':'КРАСНАЯ';
+    const pn=b=>BOT_PERSONAS[b.persona]?BOT_PERSONAS[b.persona].name:'?';
+    document.getElementById('endTitle').textContent=nm(G.winner)+' ПОБЕДИЛА';
+    document.getElementById('endStats').innerHTML=
+      `«${pn(M)}» обыграла «${pn(L)}» за <b>${fmtTime(G.time)}</b><br>`+
+      `Синяя: убито <b>${G.stats[0].killed}</b>, потери <b>${G.stats[0].lost}</b><br>`+
+      `Красная: убито <b>${G.stats[1].killed}</b>, потери <b>${G.stats[1].lost}</b>`;
+    drawEndGraph();
+    document.getElementById('endScreen').classList.remove('hidden');
+    return;
+  }
   // «Выживание»: своя сводка (круги/очки/рекорд) — общие рекорды матча не трогаем
   if(Game.surv){
     const S=Game.surv;
@@ -778,6 +847,7 @@ function togglePause(force){
 /* Попытка поставить здание + подсказка, если отказ именно из-за отсутствия
    рабочего рядом (место при этом свободно и рельеф подходит). */
 function tryPlaceHint(pid,type,tx,ty){
+  if(G.duelMode) return null;   // наблюдатель дюэли не строит (UI-путь постройки)
   const b=tryPlace(pid,type,tx,ty);
   if(!b && placeTerrainOk(type,tx,ty) && !peasantNearSite(pid,tx,ty,BUILD[type].fp)){
     const p=tileToPx(tx,ty);
@@ -846,7 +916,7 @@ function initInput(){
   // двойной клик по своему юниту — выделить всех юнитов этого типа
   // (сначала на экране; если других на экране нет — по всей армии)
   cv.addEventListener('dblclick', e=>{
-    if(!Game.running || e.button!==0) return;
+    if(!Game.running || e.button!==0 || (G&&G.duelMode)) return;   // дюэль: наблюдатель не выделяет
     const r=cv.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top;
     const w=screenToWorld(mx,my);
     let hit=null,bd=1e18;
@@ -964,7 +1034,7 @@ function initInput(){
       if(Game.running){ togglePause(); return; }   // Esc в бою — окно настроек + пауза
       Game.buildMode=null; Game.pendingCmd=null; refreshUI();
     }
-    if(k==='f' && !Game.paused && Game.activeTab==='econ'){ Game.buildMode=(Game.buildMode==='farm'?null:'farm'); refreshUI(); }
+    if(k==='f' && !Game.paused && Game.activeTab==='econ' && !(G&&G.duelMode)){ Game.buildMode=(Game.buildMode==='farm'?null:'farm'); refreshUI(); }
     // R — поворот стены/ворот на 90° (в режиме установки — призрак, иначе — выбранную стену)
     if(k==='r' && !Game.paused){
       if(Game.buildMode==='wall'||Game.buildMode==='gate'){ Game.wallRot^=1; if(Game.sound)Game.sound.click(); }
@@ -986,6 +1056,7 @@ function initInput(){
 }
 
 function pickSingle(mx,my,add){
+  if(G.duelMode) return;   // наблюдатель дюэли не выделяет (иначе мог бы вербовать через selInfo)
   const w=screenToWorld(mx,my);
   Game.infoTile=null;
   // приоритет юниту ближнего к курсору, иначе здание
@@ -1013,6 +1084,7 @@ function pickSingle(mx,my,add){
   if(!add) Game.sel=[];
 }
 function boxSelect(d,add,alt){
+  if(G.duelMode) return;   // наблюдатель дюэли не выделяет рамкой
   const a=screenToTile(Math.min(d.x0,d.x1),Math.min(d.y0,d.y1));
   const b=screenToTile(Math.max(d.x0,d.x1),Math.max(d.y0,d.y1));
   const sel=add?Game.sel.slice():[];
@@ -1036,7 +1108,7 @@ function boxSelect(d,add,alt){
   Game.sel=dedupe(sel);
 }
 const dedupe=arr=>Array.from(new Set(arr));
-function trySelByType(t){ Game.sel=G.units.filter(u=>u.owner===0&&u.type===t).map(u=>u.id); refreshUI(); }
+function trySelByType(t){ if(G.duelMode) return; Game.sel=G.units.filter(u=>u.owner===0&&u.type===t).map(u=>u.id); refreshUI(); }
 function trySelAll(t){ trySelByType(t); }
 
 /* ---------- отряды управления (Ctrl+1..9 записать, 1..9 вызвать) ---------- */
@@ -1081,6 +1153,7 @@ function groupPrune(){
 }
 
 function issueCommand(e){
+  if(G.duelMode) return;   // наблюдатель дюэли приказы не отдаёт
   const selObjs=Game.sel.map(id=>G.buildingsById[id]||G.unitsById[id]).filter(Boolean);
   if(!selObjs.length) return;
   const r=document.getElementById('world').getBoundingClientRect();
@@ -1247,6 +1320,7 @@ function boot(){
       document.getElementById('startScreen').classList.add('hidden');
       Game.paused=false; document.getElementById('pauseScreen').classList.add('hidden');
       if(b.dataset.mission==='survival') startSurvival();
+      else if(b.dataset.mission==='duel') startDuel();
       else startMission(b.dataset.mission);
     };
   });

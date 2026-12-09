@@ -42,6 +42,15 @@ function buildTopbar(){
 function setText(id,v){ const e=document.getElementById(id); if(e&&e.textContent!==v)e.textContent=v; }
 
 function buildBottombar(){
+  // «Дюэль ботов»: наблюдатель не управляет — панель построек прячем целиком
+  if(G && G.duelMode){
+    const bb=document.getElementById('bottombar');
+    if(!bb.classList.contains('hidden')){ bb.classList.add('hidden'); bb.dataset.dh='1'; }
+    return;
+  } else {
+    const bb=document.getElementById('bottombar');
+    if(bb.dataset.dh){ bb.classList.remove('hidden'); delete bb.dataset.dh; }
+  }
   const tabsEl=document.getElementById('buildTabs');
   if(!tabsEl.childElementCount){
     for(const key of ['econ','mil','def']){

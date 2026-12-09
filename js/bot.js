@@ -1,6 +1,17 @@
 'use strict';
 /* ================= BOT: Экономика / Оборона / Штурм (по ТЗ) ================= */
-/* Сложность задаётся в Game.difficulty; бот = игрок 1. */
+/* Сложность задаётся в Game.difficulty; бот = игрок 1.
+
+   СТОРОННЕ-ПАРАМЕТРИЧЕСКИЙ МОТОР. Каждая функция читает текущий «мозг» G.bot
+   через три геттера: botMe() — сторона мозга, botFoe() — враг, botSiege() —
+   его осадная машина. Обычный бой: G.bot — единственный мозг p1 (без me/foe —
+   геттеры дают 0/1/G.siege: поведение байт-в-байт прежнее, тесты, создающие
+   G.bot вручную, живы). «Дюэль ботов»: G.duelMode + G.brains=[M0,M1], мотор
+   прогоняется по очереди за каждую сторону, G.bot = текущий мозг. */
+function botMe(){ return (G.bot && G.bot.me!=null) ? G.bot.me : 1; }
+function botName(){ return botMe()===0 ? 'СИНЯЯ' : 'КРАСНАЯ'; }   // имя стороны для баннеров дюэли
+function botFoe(){ return (G.bot && G.bot.foe!=null) ? G.bot.foe : 0; }
+function botSiege(){ return (G.bot && G.bot.siege) || G.siege; }
 
 const BOT_DIFF = {
   easy:   {think:5,   gather:0.8,  buildSiege:false, atkNeed:9,
@@ -35,8 +46,8 @@ function botApplyDifficulty(diff){
   G.bot.think=d.think; G.bot.gatherMult=d.gather; G.bot.buildSiege=d.buildSiege; G.bot.atkNeed=d.atkNeed;
   G.bot.siegeFirst=d.siegeFirst; G.bot.siegeExtra=d.siegeExtra; G.bot.rallyS=d.rallyS;
   G.bot.waveGap=d.waveGap; G.bot.maxWaves=d.maxWaves;
-  G.players[1].gatherMult=d.gather;   // применяется в addResource
-  G.players[0].gatherMult=1;
+  G.players[botMe()].gatherMult=d.gather;   // применяется в addResource
+  G.players[botFoe()].gatherMult=1;
   G.bot.recon={army:null, t:-999};   // разведданные: последняя увиденная армия P0 и когда
   G.bot.scout=null;                  // активный разведчик
   G.bot.scoutTimer=60;               // первую вылазку — через минуту
@@ -66,39 +77,39 @@ function botPickPersona(){
   G.bot.nightRaid=!!q.nightRaid;   // «Рывок»: назначает волну только под покровом ночи
 }
 
-/* --- половина карты бота: тайлы с tx+ty >= MAP --- */
-function onBotHalf(tx,ty){ return (tx+ty)>=MAP; }
+/* --- половина карты мозга: для p1 это tx+ty>=MAP, для p0 — зеркально (<MAP) --- */
+function onBotHalf(tx,ty){ return botMe()===0 ? (tx+ty)<MAP : (tx+ty)>=MAP; }
 function enemiesOnBotHalf(){
   let n=0;
-  for(const u of G.units){ if(u.owner===0 && !UNIT[u.type].worker){ const t=pxToTile(u.x,u.y); if(onBotHalf(t.x,t.y)) n++; } }
+  for(const u of G.units){ if(u.owner===botFoe() && !UNIT[u.type].worker){ const t=pxToTile(u.x,u.y); if(onBotHalf(t.x,t.y)) n++; } }
   return n;
 }
 
-function botKeepHpFrac(){ const k=b0(1); return k? k.hp/k.maxHp : 0; }
-function botArmy(){ const a=[]; for(const u of G.units) if(u.owner===1&&!UNIT[u.type].worker&&!UNIT[u.type].healer) a.push(u); return a; }
-function botCountType(t){ let n=0; for(const u of G.units) if(u.owner===1&&u.type===t) n++; for(const q of G.players[1].trainQ) if(q.type===t) n++; return n; }
-function botHasBuilt(type){ return !!hasBuilt(1,type); }
+function botKeepHpFrac(){ const k=b0(botMe()); return k? k.hp/k.maxHp : 0; }
+function botArmy(){ const a=[]; for(const u of G.units) if(u.owner===botMe()&&!UNIT[u.type].worker&&!UNIT[u.type].healer) a.push(u); return a; }
+function botCountType(t){ let n=0; for(const u of G.units) if(u.owner===botMe()&&u.type===t) n++; for(const q of G.players[botMe()].trainQ) if(q.type===t) n++; return n; }
+function botHasBuilt(type){ return !!hasBuilt(botMe(),type); }
 
 /* --- поиск места под постройку: спираль вокруг базы --- */
 function botFindSpot(type, maxR){
-  const k=b0(1); if(!k) return null;
+  const k=b0(botMe()); if(!k) return null;
   const cx=k.tx+(k.fp-1)/2, cy=k.ty+(k.fp-1)/2;
   const off=[];
   for(let r=2;r<=maxR;r++) for(let a=0;a<r*8;a++){
     const ang=a/(r*8)*Math.PI*2;
     off.push([Math.round(cx+Math.cos(ang)*r), Math.round(cy+Math.sin(ang)*r)]);
   }
-  for(const [x,y] of off){ if(canPlace(1,type,x,y)) return [x,y]; }
+  for(const [x,y] of off){ if(canPlace(botMe(),type,x,y)) return [x,y]; }
   return null;
 }
 /* место для стены — кольцом вокруг донжона */
 function botFindWallSpot(){
-  const k=b0(1); if(!k) return null;
+  const k=b0(botMe()); if(!k) return null;
   const x0=k.tx-4, x1=k.tx+k.fp+3, y0=k.ty-4, y1=k.ty+k.fp+3;
   const cand=[];
   for(let x=x0;x<=x1;x++) for(let y=y0;y<=y1;y++){
     const ring=(x<=x0+1||x>=x1-1||y<=y0+1||y>=y1-1);
-    if(ring && canPlace(1,'wall',x,y)) cand.push([x,y]);
+    if(ring && canPlace(botMe(),'wall',x,y)) cand.push([x,y]);
   }
   if(!cand.length) return null;
   return cand[ri(0,cand.length-1)];
@@ -117,18 +128,18 @@ function botFindWallSpot(){
    - при перевесе (армия >= atkNeed+4) до 3 лучников уходят в тыл врага к самой
      дальней экономической постройке — ломают экономику и стягивают оборону. */
 function botSuppress(){
-  return G.buildings.filter(b=>b.owner===0&&b.built&&b.hp>0&&(b.type==='cannon'||(b.type==='tower'&&towerGarrison(b)>0)));
+  return G.buildings.filter(b=>b.owner===botFoe()&&b.built&&b.hp>0&&(b.type==='cannon'||(b.type==='tower'&&towerGarrison(b)>0)));
 }
 function botEnemyEcon(){
-  return G.buildings.filter(b=>b.owner===0&&b.built&&b.hp>0&&['farm','sawmill','quarry','ironsite','store'].includes(b.type));
+  return G.buildings.filter(b=>b.owner===botFoe()&&b.built&&b.hp>0&&['farm','sawmill','quarry','ironsite','store'].includes(b.type));
 }
 /* сколько штурмующих бота УЖЕ заняты этой постройкой (для равномерного дележа) */
-function botAssignedTo(bid){ let n=0; for(const u of G.units) if(u.owner===1&&u.order.kind==='attack'&&u.order.tid===bid) n++; return n; }
+function botAssignedTo(bid){ let n=0; for(const u of G.units) if(u.owner===botMe()&&u.order.kind==='attack'&&u.order.tid===bid) n++; return n; }
 /* ближайший проходимый тайл к (tx,ty) — точка охвата не должна быть внутри стены */
 function botFreeAround(tx,ty){
   for(let r=0;r<=4;r++) for(let dx=-r;dx<=r;dx++) for(let dy=-r;dy<=r;dy++){
     if(Math.max(Math.abs(dx),Math.abs(dy))!==r) continue;
-    if(tilePassable(tx+dx,ty+dy,1)) return [tx+dx,ty+dy];
+    if(tilePassable(tx+dx,ty+dy,botMe())) return [tx+dx,ty+dy];
   }
   return [tx,ty];
 }
@@ -149,7 +160,7 @@ function botScoutTick(dt){
   const r=G.bot.recon||(G.bot.recon={army:null,vet:0,t:-999});
   const sc=G.bot.scout && G.unitsById[G.bot.scout.id];
   if(sc && sc.hp>0 && !sc.garrisonB){
-    const ek=b0(0);
+    const ek=b0(botFoe());
     if(ek){
       const kc=buildingCenter(ek);
       // радиус «глаз на месте»: ранг засчитываем только если разведчик физически
@@ -157,7 +168,7 @@ function botScoutTick(dt){
       const rr2=(UNIT[sc.type].sight||6)*TILEPX;
       let n=0, vet=0;
       for(const u of G.units){
-        if(u.owner!==0||UNIT[u.type].worker||u.garrisonB||u.flying) continue;
+        if(u.owner!==botFoe()||UNIT[u.type].worker||u.garrisonB||u.flying) continue;
         if(Math.hypot(u.x-kc.x,u.y-kc.y)<=10*TILEPX) n++;
         if(u.rank && Math.hypot(u.x-sc.x,u.y-sc.y)<=rr2 && u.rank>vet) vet=u.rank;
       }
@@ -170,7 +181,7 @@ function botScoutTick(dt){
   G.bot.scoutTimer-=dt;
   if(G.bot.scoutTimer>0) return;
   if(G.bot.state!=='econ'){ G.bot.scoutTimer=10; return; }   // в атаке/обороне не до разведки
-  const k=b0(0); if(!k) return;
+  const k=b0(botFoe()); if(!k) return;
   const cand=botArmy().filter(u=>!u.garrisonB&&!u.flying&&(u.order.kind==='idle'||u.order.kind==='stand'));
   if(!cand.length){ G.bot.scoutTimer=15; return; }
   cand.sort((a,b)=>(b.type==='archer')-(a.type==='archer'));   // лучник — дозорный
@@ -184,10 +195,10 @@ function botScoutTick(dt){
    мечников (bonus 1.5), лучники — копейщиков (bonus 1.5). Доминирующим считаем
    тип, которого у игрока в поле видно больше половины боеспособных. */
 function botEnemyCounter(){
-  const fv=G.players[1].fogVisible;
+  const fv=G.players[botMe()].fogVisible;
   const c={archer:0, spearman:0, swordsman:0}; let tot=0;
   for(const u of G.units){
-    if(u.owner!==0||u.garrisonB||u.flying||UNIT[u.type].worker) continue;
+    if(u.owner!==botFoe()||u.garrisonB||u.flying||UNIT[u.type].worker) continue;
     const t=uTile(u), ti=clamp(Math.round(t.y),0,MAP-1)*MAP+clamp(Math.round(t.x),0,MAP-1);
     if(!fv[ti]) continue;
     if(c[u.type]==null) continue;
@@ -227,7 +238,7 @@ const SIEGE_EXTRA=4;        // армия >= atkNeed+EXTRA — готова к �
 const SIEGE_RALLY_S=20;     // стоянка лагерем до сигнала штурма (fallback)
 const SIEGE_GAP_S=60;       // передышка между волнами (fallback)
 function botRallyPoint(){
-  const pk=b0(0), bk=b0(1); if(!pk) return null;
+  const pk=b0(botFoe()), bk=b0(botMe()); if(!pk) return null;
   const px=pk.tx+(pk.fp-1)/2, py=pk.ty+(pk.fp-1)/2;
   const bx=bk?bk.tx+(bk.fp-1)/2:MAP, by=bk?bk.ty+(bk.fp-1)/2:MAP;
   let dx=bx-px, dy=by-py; const d=Math.hypot(dx,dy)||1; dx/=d; dy/=d;
@@ -236,8 +247,8 @@ function botRallyPoint(){
 }
 function issueHold(u,pt){ if(!pt) return; u.order={kind:'hold', tx:pt[0], ty:pt[1]}; u.target=null; u.path=null; u.needsPath=true; }
 function botSiegeTick(dt){
-  const s=G.siege; if(!s) return;
-  const ek=b0(0); if(!ek) return;
+  const s=botSiege(); if(!s) return;
+  const ek=b0(botFoe()); if(!ek) return;
   const army=botArmy().length, need=botEffNeed();
   if(s.phase==='none'){
     // условия старта волны — из профиля сложности; после отбоя предыдущей волны
@@ -257,8 +268,9 @@ function botSiegeTick(dt){
       // лучников в башнях не срываем: иначе уйдёт приказ 'garrison', а garrisonB
       // останется — невидимый юнит зашагает по карте
       for(const u of botArmy()) if(!u.garrisonB) issueHold(u,s.rally);
-      banner(night?'НОЧНОЙ ШТУРМ! Противник выставляет лагерь в темноте'
-                  :'ОСАДА: противник выставляет лагерь у ваших стен', night?'#ff5949':'#ffb27a', 5);
+      banner(G.duelMode ? ('ОСАДА: '+botName()+' выставляет лагерь')
+           : night ? 'НОЧНОЙ ШТУРМ! Противник выставляет лагерь в темноте'
+                   : 'ОСАДА: противник выставляет лагерь у ваших стен', night?'#ff5949':'#ffb27a', 5);
       if(Game&&Game.sound){ night?Game.sound.bell():Game.sound.horn(); }   // ночной набат (Ф-9) — отличается от дневного рога
     }
     return;
@@ -298,9 +310,9 @@ function botSiegeTick(dt){
 
 /* Раздать приказ атаки списку юнитов (обычно — простаивающим). */
 function botAssignAttack(units){
-  const ek=b0(0); if(!ek||!units.length) return;
+  const ek=b0(botFoe()); if(!ek||!units.length) return;
   G.bot._atkSeed=(G.bot._atkSeed||0)+0.35;           // точки охвата не повторяются между волнами
-  const eb=G.buildings.filter(b=>b.owner===0&&b.built&&b.hp>0);
+  const eb=G.buildings.filter(b=>b.owner===botFoe()&&b.built&&b.hp>0);
   if(!eb.length){ issueMove(units,ek.tx,ek.ty,true); return; }
   const army=botArmy().length, need=botEffNeed();
   const list=units.slice();
@@ -365,7 +377,7 @@ function botCheckState(){
   let st='econ';
   // «Черепаха» бьёт тревогу раньше (донжон цел на 85%+ и есть >=3 башни — ей
   // есть чем ответить); остальные — по прежнему порогу 0.7
-  const defTh=(G.bot.persona==='turtler' && countBuilt(1,'tower')>=3) ? 0.85 : 0.7;
+  const defTh=(G.bot.persona==='turtler' && countBuilt(botMe(),'tower')>=3) ? 0.85 : 0.7;
   if(enemiesOnBotHalf()>=3 || botKeepHpFrac()<defTh) st='defense';
   else if(army>=need || (G.time>300 && army>=need-2)) st='attack';
   if(st!==G.bot.state){
@@ -377,7 +389,7 @@ function botCheckState(){
       if(!G.bot.buildSiege) botAssignAttack(botArmy());
     } else if(st==='defense'){
       // дом под ударом — осадный лагерь сворачиваем (штурм уже в деле — тот продолжается)
-      if(G.siege && G.siege.phase==='rally'){ G.siege.phase='none'; G.siege.rally=null; }
+      if(botSiege() && botSiege().phase==='rally'){ botSiege().phase='none'; botSiege().rally=null; }
       // все юниты атакуют ближайшего врага на своей половине
       for(const u of botArmy()){
         const t=findNearestEnemyUnit(u, 20);
@@ -389,28 +401,28 @@ function botCheckState(){
 
 /* --- действия по таблице приоритетов --- */
 function botBuildOrTrain(type){
-  if(type==='wall'){ const s=botFindWallSpot(); if(s) return tryPlace(1,'wall',s[0],s[1]); return null; }
+  if(type==='wall'){ const s=botFindWallSpot(); if(s) return tryPlace(botMe(),'wall',s[0],s[1]); return null; }
   const maxR=(type==='farm')?10:14;
   const s=botFindSpot(type,maxR);
-  if(s) return tryPlace(1,type,s[0],s[1]);
+  if(s) return tryPlace(botMe(),type,s[0],s[1]);
   return null;
 }
 
 function botThinkEcon(){
-  const p=G.players[1];
-  const farms=countBuilt(1,'farm');
+  const p=G.players[botMe()];
+  const farms=countBuilt(botMe(),'farm');
   const b=G.bot;
   // Еда — приоритет жизни: без фермы экономика рушится. Строим рано и держим >=2.
   if((farms<1 || p.res.f<80) && p.res.w>=40){ if(botBuildOrTrain('farm')) return true; }
-  if(countBuilt(1,'sawmill')<2 && p.res.w>=30){ if(botBuildOrTrain('sawmill')) return true; }
+  if(countBuilt(botMe(),'sawmill')<2 && p.res.w>=30){ if(botBuildOrTrain('sawmill')) return true; }
   if(farms<2 && p.res.f<110 && p.res.w>=40){ if(botBuildOrTrain('farm')) return true; }
-  if(countBuilt(1,'quarry')<1 && p.res.w>=50 && p.res.s>=10){ if(botBuildOrTrain('quarry')) return true; }
+  if(countBuilt(botMe(),'quarry')<1 && p.res.w>=50 && p.res.s>=10){ if(botBuildOrTrain('quarry')) return true; }
   // «Жадина»: сверх базовых держит ещё N ферм — длинная экономика под поздний кулак
   if(b.wantFarms && farms<2+b.wantFarms && p.res.w>=40){ if(botBuildOrTrain('farm')) return true; }
   // дома под население (выше приоритета: без жилья и авто-прирост, и «Привлечь» стоят)
-  if(p.res.w>=30 && totalSouls(1)>=p.popMax-1){ if(botBuildOrTrain('house')) return true; }
+  if(p.res.w>=30 && totalSouls(botMe())>=p.popMax-1){ if(botBuildOrTrain('house')) return true; }
   if(!botHasBuilt('barracks') && p.res.w>=80 && p.res.s>=40){ if(botBuildOrTrain('barracks')) return true; }
-  if(countBuilt(1,'ironsite')<1 && p.res.w>=60 && p.res.s>=30){ if(botBuildOrTrain('ironsite')) return true; }
+  if(countBuilt(botMe(),'ironsite')<1 && p.res.w>=60 && p.res.s>=30){ if(botBuildOrTrain('ironsite')) return true; }
   // Осадный лагерь — сердце осадных волн (ТЗ-4/багфикс): раньше строился только
   // в botThinkAttack в самом конце приоритетов, куда управление почти никогда
   // не доходило (найм всегда срабатывал раньше). Лагерь не строился → botSiegeTick
@@ -420,19 +432,19 @@ function botThinkEcon(){
   // откажет не по средствам — строка не блокирует прочие дела до готовности.
   // Условие — ЛЮБОЙ лагерь (в т.ч. недостроенный): botHasBuilt считает готовые,
   // а лагерь строится 20с — натыкали бы полдюжины.
-  const siegeAny=G.buildings.some(b=>b.owner===1&&b.type==='siege');
+  const siegeAny=G.buildings.some(b=>b.owner===botMe()&&b.type==='siege');
   if(G.bot.buildSiege && !siegeAny && botHasBuilt('barracks')){ if(botBuildOrTrain('siege')) return true; }
   // Медпалатка (Лагерь): открывает Лекаря — пассивный реген раненым + полевой целитель.
-  const campAny=G.buildings.some(b=>b.owner===1&&b.type==='camp');
+  const campAny=G.buildings.some(b=>b.owner===botMe()&&b.type==='camp');
   if(!campAny && botHasBuilt('barracks') && p.res.w>=60 && p.res.s>=20){ if(botBuildOrTrain('camp')) return true; }
   // «Черепаха»/«Жадина» крепят периметр ЗАРАНЕЕ (прежний бот латает стены лишь после пролома)
-  if(b.wantWalls && countBuilt(1,'wall')<6 && p.res.s>=20 && p.res.w>=10){ if(botBuildOrTrain('wall')) return true; }
+  if(b.wantWalls && countBuilt(botMe(),'wall')<6 && p.res.s>=20 && p.res.w>=10){ if(botBuildOrTrain('wall')) return true; }
   // склад при заполнении
-  if(p.res.w>storageCap(1)*0.8){ if(botBuildOrTrain('store')) return true; }
+  if(p.res.w>storageCap(botMe())*0.8){ if(botBuildOrTrain('store')) return true; }
   // крестьяне: авто-прирост замка только до 10 — дальше бот сам «Привлекает» за еду.
   // НИЖЕ найма воинов: вербовка не должна съедать продовольственный бюджет армии.
-  if(p.res.f>=60 && peasantCount(1)-p.trainQ.length>=1){ if(trainStart(1,'spearman')) return true; }
-  if(peasantCount(1)+p.trainQ.length<13 && canRecruitPeasant(1) && p.res.f>=150){ if(recruitPeasant(1)) return true; }
+  if(p.res.f>=60 && peasantCount(botMe())-p.trainQ.length>=1){ if(trainStart(botMe(),'spearman')) return true; }
+  if(peasantCount(botMe())+p.trainQ.length<13 && canRecruitPeasant(botMe()) && p.res.f>=150){ if(recruitPeasant(botMe())) return true; }
   return false;
 }
 /* Бот чинит укрепления (ТЗ-2): под осадой игрок может латать стену крестьянами,
@@ -442,95 +454,95 @@ function botThinkEcon(){
    берём простаивающих, при их отсутствии — до 2 добытчиков (issueRepair сам
    вернёт их к работе после починки). */
 function botRepairDamaged(){
-  const p=G.players[1]; if(!p) return;
+  const p=G.players[botMe()]; if(!p) return;
   const fort=['keep','wall','tower','cannon','gate'];
   let dmg=null,best=1;
   for(const b of G.buildings){
-    if(b.owner!==1||!b.built||!fort.includes(b.type)) continue;
+    if(b.owner!==botMe()||!b.built||!fort.includes(b.type)) continue;
     const frac=b.hp/b.maxHp; if(frac<best){best=frac;dmg=b;}
   }
   if(!dmg||best>=0.6) return;
   // бригада уже латает это же укрепление — не дёргать каждый шаг мысли
-  for(const u of G.units) if(u.owner===1&&u.order.kind==='repair'&&u.order.bid===dmg.id) return;
+  for(const u of G.units) if(u.owner===botMe()&&u.order.kind==='repair'&&u.order.bid===dmg.id) return;
   const rc=repairCostOf(dmg); const miss=1-best;
   const need={}; for(const k of ['w','s','i','f']) if(rc[k]) need[k]=Math.ceil(rc[k]*miss*0.5); // латаем половину разрыва за раз
-  if(!canAfford(1,need)) return;
-  const idle=G.units.filter(u=>u.owner===1&&u.type==='peasant'&&!u.garrisonB&&u.order.kind==='idle');
+  if(!canAfford(botMe(),need)) return;
+  const idle=G.units.filter(u=>u.owner===botMe()&&u.type==='peasant'&&!u.garrisonB&&u.order.kind==='idle');
   const crew=idle.slice(0,3);
   if(crew.length<2){ // простаивающих мало — добираем до 2 добытчиков (вернутся сами)
-    const workers=G.units.filter(u=>u.owner===1&&u.type==='peasant'&&!u.garrisonB&&u.order.kind!=='idle'&&!crew.includes(u));
+    const workers=G.units.filter(u=>u.owner===botMe()&&u.type==='peasant'&&!u.garrisonB&&u.order.kind!=='idle'&&!crew.includes(u));
     crew.push(...workers.slice(0,2-crew.length));
   }
   if(crew.length) issueRepair(crew,dmg);
 }
 function botThinkDefense(){
-  const p=G.players[1];
+  const p=G.players[botMe()];
   // P0(починка): самое битое укрепление —латать крестьянами, если есть чем
   botRepairDamaged();
   // P0: башни без лучников — завести гарнизон из свободных лучников
-  const towers=G.buildings.filter(b=>b.owner===1&&b.type==='tower'&&b.built);
+  const towers=G.buildings.filter(b=>b.owner===botMe()&&b.type==='tower'&&b.built);
   for(const t of towers){
     if(towerGarrison(t)>=garrisonCap(t)) continue;   // вместимость = уровень усиления
     const free=botArmy().filter(u=>u.type==='archer'&&(u.order.kind==='idle'||u.order.kind==='stand'));
     if(free.length){ issueGarrison(free,t); }
   }
   // P1: стена разрушена (построено больше, чем стоит целых) и хватает камня -> Стена
-  const walls=G.buildings.filter(b=>b.owner===1&&b.type==='wall').length;
-  if(G.stats[1].wallsBuilt>walls && p.res.s>=20 && p.res.w>=10){ if(botBuildOrTrain('wall')) return true; }
+  const walls=G.buildings.filter(b=>b.owner===botMe()&&b.type==='wall').length;
+  if(G.stats[botMe()].wallsBuilt>walls && p.res.s>=20 && p.res.w>=10){ if(botBuildOrTrain('wall')) return true; }
   // P2: КОНТРПИК — пока туман показывает доминирующий тип игрока, нанимаем против него
-  const ctrD=botEnemyCounter(); if(ctrD && trainStart(1,ctrD)) return true;
+  const ctrD=botEnemyCounter(); if(ctrD && trainStart(botMe(),ctrD)) return true;
   // P3: найм — порядок по «смеси» личности (без личности — как раньше:
   // лучник, мечник, копейщик)
   const mix=G.bot.mix;
   if(mix && mix.spear>(mix.archer||0)){
-    if(trainStart(1,'spearman')) return true;
-    if(trainStart(1,'archer')) return true;
+    if(trainStart(botMe(),'spearman')) return true;
+    if(trainStart(botMe(),'archer')) return true;
   } else {
-    if(trainStart(1,'archer')) return true;
+    if(trainStart(botMe(),'archer')) return true;
   }
-  if(trainStart(1,'swordsman')) return true;
+  if(trainStart(botMe(),'swordsman')) return true;
   // лекарь: армия из 3+ бойцов с медпалаткой — один целитель на поле продлевает жизнь отряду
-  if(botHasBuilt('camp') && botArmy().length>=3 && botCountType('medic')<2 && trainStart(1,'medic')) return true;
-  if(!mix || mix.spear<=(mix.archer||0)){ if(trainStart(1,'spearman')) return true; }
+  if(botHasBuilt('camp') && botArmy().length>=3 && botCountType('medic')<2 && trainStart(botMe(),'medic')) return true;
+  if(!mix || mix.spear<=(mix.archer||0)){ if(trainStart(botMe(),'spearman')) return true; }
   // подкрепление экономики обороны: башня у донжона (лимит — из личности)
-  if(countBuilt(1,'tower')<(G.bot.towers||2) && p.res.s>=80 && p.res.w>=40){ const s=botFindSpot('tower',6); if(s) return tryPlace(1,'tower',s[0],s[1]); }
+  if(countBuilt(botMe(),'tower')<(G.bot.towers||2) && p.res.s>=80 && p.res.w>=40){ const s=botFindSpot('tower',6); if(s) return tryPlace(botMe(),'tower',s[0],s[1]); }
   // жильё и крестьяне даже в фазе штурма: без них армия «сдыхается» (каждый найм — минус крестьянин)
-  if(p.res.w>=30 && totalSouls(1)>=p.popMax-1){ if(botBuildOrTrain('house')) return true; }
-  if(peasantCount(1)+p.trainQ.length<12 && canRecruitPeasant(1) && p.res.f>=150){ if(recruitPeasant(1)) return true; }
+  if(p.res.w>=30 && totalSouls(botMe())>=p.popMax-1){ if(botBuildOrTrain('house')) return true; }
+  if(peasantCount(botMe())+p.trainQ.length<12 && canRecruitPeasant(botMe()) && p.res.f>=150){ if(recruitPeasant(botMe())) return true; }
   return false;
 }
 function botThinkAttack(){
-  const p=G.players[1];
+  const p=G.players[botMe()];
   botRepairDamaged();   // пока армия штурмует, база под ответным огнём — латать
   // приоритет выживания: еда в опасности -> строим ферму и выходим из штурма по ресурсам
-  if(countBuilt(1,'farm')<2 && p.res.f<120 && p.res.w>=40){ if(botBuildOrTrain('farm')) return true; }
+  if(countBuilt(botMe(),'farm')<2 && p.res.f<120 && p.res.w>=40){ if(botBuildOrTrain('farm')) return true; }
   // P1: есть Таран в очереди/на поле -> 2 Мечников прикрытия
   const rams=botCountType('ram')+botCountType('catapult');
   if(rams>0){
-    let ok=trainStart(1,'swordsman'); ok=trainStart(1,'swordsman')||ok;
+    let ok=trainStart(botMe(),'swordsman'); ok=trainStart(botMe(),'swordsman')||ok;
     if(ok) return true;
   }
   // P2: Таран (если есть Лагерь и ресурсы)
-  if(G.bot.buildSiege && botHasBuilt('siege') && trainStart(1,'ram')) return true;
+  if(G.bot.buildSiege && botHasBuilt('siege') && trainStart(botMe(),'ram')) return true;
   // «Жадина»: большой осадный кулак — сверх таранов копит катапульты (базовый
   // бот их не нанимает)
-  if(G.bot.extraSiege && G.bot.buildSiege && botHasBuilt('siege') && botCountType('catapult')<2 && trainStart(1,'catapult')) return true;
+  if(G.bot.extraSiege && G.bot.buildSiege && botHasBuilt('siege') && botCountType('catapult')<2 && trainStart(botMe(),'catapult')) return true;
   // КОНТРПИК: видимый доминирующий тип игрока > найм против него (см. botEnemyCounter)
-  const ctrA=botEnemyCounter(); if(ctrA && trainStart(1,ctrA)) return true;
+  const ctrA=botEnemyCounter(); if(ctrA && trainStart(botMe(),ctrA)) return true;
   // P3: тратить лишние ресурсы на пехоту — порядок по «смеси» личности
   // (без личности — прежний порядок: лучник, копейщик, мечник)
   const mixA=G.bot.mix;
   if(mixA && mixA.spear>(mixA.archer||0)){
-    if(trainStart(1,'spearman')) return true;
-    if(trainStart(1,'archer')) return true;
+    if(trainStart(botMe(),'spearman')) return true;
+    if(trainStart(botMe(),'archer')) return true;
   } else {
-    if(trainStart(1,'archer')) return true;
-    if(trainStart(1,'spearman')) return true;
+    if(trainStart(botMe(),'archer')) return true;
+    if(trainStart(botMe(),'spearman')) return true;
   }
-  if(trainStart(1,'swordsman')) return true;
+  if(trainStart(botMe(),'swordsman')) return true;
   // жильё/крестьяне: армия тратит людей — пополняем и дом, и приток
-  if(p.res.w>=30 && totalSouls(1)>=p.popMax-1){ if(botBuildOrTrain('house')) return true; }
-  if(peasantCount(1)+p.trainQ.length<12 && canRecruitPeasant(1) && p.res.f>=150){ if(recruitPeasant(1)) return true; }
+  if(p.res.w>=30 && totalSouls(botMe())>=p.popMax-1){ if(botBuildOrTrain('house')) return true; }
+  if(peasantCount(botMe())+p.trainQ.length<12 && canRecruitPeasant(botMe()) && p.res.f>=150){ if(recruitPeasant(botMe())) return true; }
   // построил лагерь, если ещё нет
   if(G.bot.buildSiege && !botHasBuilt('siege') && botBuildOrTrain('siege')) return true;
   if(!botHasBuilt('barracks') && botBuildOrTrain('barracks')) return true;
@@ -550,7 +562,7 @@ function botThink(){
 function botControl(){
   const army=botArmy();
   if(!army.length) return;
-  const s=G.siege;
+  const s=botSiege();
   if(G.bot.state==='attack'){
     const idle=army.filter(u=>u.order.kind==='idle');
     if(s && (s.phase==='rally'||s.phase==='assault')){
@@ -562,7 +574,7 @@ function botControl(){
       // собирается у базы и ЖДЁТ волну; волной командует botSiegeTick.
       // siegeFirst может быть выставлен в 0 (миссии) — «или» съело бы нуль.
       if((G.bot.buildSiege||botHasBuilt('siege')) && G.time>=(G.bot.siegeFirst!=null?G.bot.siegeFirst:SIEGE_FIRST)){
-        const bk=b0(1);
+        const bk=b0(botMe());
         if(bk){ const p=botFreeAround(bk.tx-2,bk.ty-2); for(const u of idle) issueHold(u,p); }
       } else botAssignAttack(idle);
     }
@@ -581,6 +593,16 @@ function botControl(){
 function updateBot(dt){
   if(!G || G.over) return;
   if(G.survMode) return;   // «Выживание»: экономики и осадного ИИ нет — волнами командует survivalTick
+  if(G.duelMode){          // «Дюэль ботов»: два мозга, каждый ходит СВОИМ шагом
+    for(const br of G.brains){ G.bot=br; botStep(br,dt); }
+    G._duelPanel=(G._duelPanel||0)-dt;
+    if(G._duelPanel<=0){ G._duelPanel=1; refreshDuelPanel(); }
+    return;
+  }
+  botStep(G.bot,dt);
+}
+/* Один шаг одного мозга: G.bot уже выставлен на br — мотор читает текущий мозг. */
+function botStep(br,dt){
   G.bot.timer-=dt;
   botScoutTick(dt);
   botSiegeTick(dt);

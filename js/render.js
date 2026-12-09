@@ -162,10 +162,13 @@ function render(){
     if(!fe[ci] && !fv[ci]) continue;
     drawTreasure(ctx,c);
   }
-  // осадный лагерь бота (фаза «ОСАДА») — виден по разведке
-  if(G.siege && G.siege.phase!=='none' && G.siege.rally){
-    const rt=G.siege.rally, ti=clamp(rt[1],0,MAP-1)*MAP+clamp(rt[0],0,MAP-1);
-    if(fe[ti]||fv[ti]) drawSiegeCamp(ctx,rt,G.siege.phase==='assault');
+  // осадный лагерь бота (фаза «ОСАДА») — виден по разведке; в дюэли — лагеря обеих
+  const sieges = G.duelMode && G.brains ? G.brains.map(b=>b.siege) : [G.siege];
+  for(const sg of sieges){
+    if(sg && sg.phase!=='none' && sg.rally){
+      const rt=sg.rally, ti=clamp(rt[1],0,MAP-1)*MAP+clamp(rt[0],0,MAP-1);
+      if(fe[ti]||fv[ti]) drawSiegeCamp(ctx,rt,sg.phase==='assault');
+    }
   }
 
   // снаряды
@@ -795,13 +798,16 @@ function drawMinimap(){
       mc.lineWidth=2; mc.beginPath(); mc.arc(cx,cy,4+2.6*pulse,0,Math.PI*2); mc.stroke();
     }
   }
-  // осадный лагерь противника — виден по разведке; при штурме пульсирует
-  if(G.siege && G.siege.phase!=='none' && G.siege.rally){
-    const rt=G.siege.rally;
+  // осадный лагерь противника — виден по разведке; при штурме пульсирует (дюэль — обе)
+  const siegesM = G.duelMode && G.brains ? G.brains.map(b=>b.siege) : [G.siege];
+  for(const sg of siegesM){
+  if(sg && sg.phase!=='none' && sg.rally){
+    const rt=sg.rally;
     if(p.fogExplored[clamp(rt[1],0,MAP-1)*MAP+clamp(rt[0],0,MAP-1)]||p.fogVisible[clamp(rt[1],0,MAP-1)*MAP+clamp(rt[0],0,MAP-1)]){
-      const pulse=G.siege.phase==='assault'?(2.5+Math.sin(G.time*8)):3;
+      const pulse=sg.phase==='assault'?(2.5+Math.sin(G.time*8)):3;
       mc.fillStyle='#ff3b2e'; mc.fillRect(rt[0]*S-pulse,rt[1]*S-pulse,pulse*2,pulse*2);
     }
+  }
   }
   // предупреждение о драконе, летящем к МОЕМУ замку: метка сквозь туман, пульсирует
   for(const w of (G.dragonWarn||[])){
