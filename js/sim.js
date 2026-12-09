@@ -921,7 +921,7 @@ function destroyEntity(e, killerPid){
     if(killerPid!=null&&killerPid<2) G.stats[killerPid].killed++;
     if(e.type==='keep'){ G.over=true; G.winner=killerPid!=null?(killerPid<2?killerPid:(pid===0?1:0)):(pid===0?1:0); }
     // прорыв обороны: рухнули Ворота или Стена — игрок обязан узнать об этом сразу
-    // (в дюэли ботов «игрока» нет — не спамим чужими баннерами наблюдателя)
+    // (в дуэли ботов «игрока» нет — не спамим чужими баннерами наблюдателя)
     if(e.type==='gate' && pid===0 && killerPid!==0 && !G.duelMode) banner('ВОРОТА ПРОБИТЫ!','#ff5949',4);
     else if(e.type==='wall' && pid===0 && killerPid!==0 && !G.duelMode && G.time>=(G._wallBanner||0)){
       G._wallBanner=G.time+30;   // не спамить: при разборе стены баннер раз в 30с
@@ -2028,7 +2028,7 @@ function revealCircle(fog,cx,cy,r){
   for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++){ if(dist2(x,y,cx,cy)<=r*r+1) fog[y*MAP+x]=1; }
 }
 function computeFog(pid){
-  if(G.duelMode) return;   // «Дюэль ботов»: наблюдательский туман — всё открыто (стоит 1 с начала матча)
+  if(G.duelMode) return;   // «Дуэль ботов»: наблюдательский туман — всё открыто (стоит 1 с начала матча)
   const p=G.players[pid]; p.fogVisible.fill(0);
   // ночью обзор режет обеим сторонам одинаково (0.6×) — честный туман;
   // ПОГОДА: туман поля режет ещё сильнее (×0.5); со скалы/жилы — обзор +2 тайла

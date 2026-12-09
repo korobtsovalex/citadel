@@ -162,7 +162,7 @@ function render(){
     if(!fe[ci] && !fv[ci]) continue;
     drawTreasure(ctx,c);
   }
-  // осадный лагерь бота (фаза «ОСАДА») — виден по разведке; в дюэли — лагеря обеих
+  // осадный лагерь бота (фаза «ОСАДА») — виден по разведке; в дуэли — лагеря обеих
   const sieges = G.duelMode && G.brains ? G.brains.map(b=>b.siege) : [G.siege];
   for(const sg of sieges){
     if(sg && sg.phase!=='none' && sg.rally){
@@ -798,7 +798,7 @@ function drawMinimap(){
       mc.lineWidth=2; mc.beginPath(); mc.arc(cx,cy,4+2.6*pulse,0,Math.PI*2); mc.stroke();
     }
   }
-  // осадный лагерь противника — виден по разведке; при штурме пульсирует (дюэль — обе)
+  // осадный лагерь противника — виден по разведке; при штурме пульсирует (дуэль — обе)
   const siegesM = G.duelMode && G.brains ? G.brains.map(b=>b.siege) : [G.siege];
   for(const sg of siegesM){
   if(sg && sg.phase!=='none' && sg.rally){

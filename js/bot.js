@@ -6,10 +6,10 @@
    через три геттера: botMe() — сторона мозга, botFoe() — враг, botSiege() —
    его осадная машина. Обычный бой: G.bot — единственный мозг p1 (без me/foe —
    геттеры дают 0/1/G.siege: поведение байт-в-байт прежнее, тесты, создающие
-   G.bot вручную, живы). «Дюэль ботов»: G.duelMode + G.brains=[M0,M1], мотор
+   G.bot вручную, живы). «Дуэль ботов»: G.duelMode + G.brains=[M0,M1], мотор
    прогоняется по очереди за каждую сторону, G.bot = текущий мозг. */
 function botMe(){ return (G.bot && G.bot.me!=null) ? G.bot.me : 1; }
-function botName(){ return botMe()===0 ? 'СИНЯЯ' : 'КРАСНАЯ'; }   // имя стороны для баннеров дюэли
+function botName(){ return botMe()===0 ? 'СИНЯЯ' : 'КРАСНАЯ'; }   // имя стороны для баннеров дуэли
 function botFoe(){ return (G.bot && G.bot.foe!=null) ? G.bot.foe : 0; }
 function botSiege(){ return (G.bot && G.bot.siege) || G.siege; }
 
@@ -593,7 +593,7 @@ function botControl(){
 function updateBot(dt){
   if(!G || G.over) return;
   if(G.survMode) return;   // «Выживание»: экономики и осадного ИИ нет — волнами командует survivalTick
-  if(G.duelMode){          // «Дюэль ботов»: два мозга, каждый ходит СВОИМ шагом
+  if(G.duelMode){          // «Дуэль ботов»: два мозга, каждый ходит СВОИМ шагом
     for(const br of G.brains){ G.bot=br; botStep(br,dt); }
     G._duelPanel=(G._duelPanel||0)-dt;
     if(G._duelPanel<=0){ G._duelPanel=1; refreshDuelPanel(); }
