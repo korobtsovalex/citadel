@@ -70,6 +70,7 @@ jobs:
           node tools/gatherecocheck.js
           node tools/assaultspreadcheck.js
           node tools/survivalcheck.js
+          node tools/faminecheck.js
           node tools/duelcheck.js
           node tools/collisioncheck.js
           node tools/depositstest.js
