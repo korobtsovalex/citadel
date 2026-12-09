@@ -22,7 +22,11 @@ const harness=`
 let r=[];
 Settings.data.river=false;
 setMapSize('small');
-let map=genMap(); G=makeGame(map);
+// Детерминированная поляна: ПЛОСКИЙ луг вместо genMap(). findGatherJob ищет в
+// радиусе 14 — у genMap случайные лес/камень на 9..14 просачивались в выбор и
+// меняли траектории лесорубов (флак «мёртвое окно»). Плоский луг + явные
+// массивы ниже = единственные цели; рандома в зоне работы нет.
+let map=new Uint8Array(MAP*MAP); G=makeGame(map);
 const k0=addBuilding(0,'keep',P0_BASE[0],P0_BASE[1]); k0.built=true;
 G.bot.timer=1e9; G.dragonTimer=1e9;
 G.players[0].peasantTimer=1e9; G.players[1].peasantTimer=1e9;   // фон молчит

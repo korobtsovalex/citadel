@@ -90,6 +90,91 @@ function botArmy(){ const a=[]; for(const u of G.units) if(u.owner===botMe()&&!U
 function botCountType(t){ let n=0; for(const u of G.units) if(u.owner===botMe()&&u.type===t) n++; for(const q of G.players[botMe()].trainQ) if(q.type===t) n++; return n; }
 function botHasBuilt(type){ return !!hasBuilt(botMe(),type); }
 
+/* ============ ПЛОТНОСТЬ ЗАСТРОЙКИ (анти-пробка) ============
+   Прежний поиск брал ПЕРВОЕ место, где canPlace — а canPlace знает только про
+   занятость тайлов и крестьянина. Бот тыкал постройки впритык и перекрывал
+   проходы: юниты рождались в карманах, в коридорах шириной 1 клетку встречные
+   не расходятся (оба бока упираются в стены), а стеновая цепочка без лазейки
+   запирала армию дома (стена непроходна даже для своего владельца).
+   Правила — только для ИИ-мотора, человек строит как строил:
+   - полоса: между своими постройками держим 2 ряда свободных клеток; у стен и
+     ворот исключение: цепочка вплотную — это их смысл;
+   - простор: у фундамента свободны >=3 соседних клеток (не в щель);
+   - карманы: блокировка кандидата НЕ ДОЛЖНА отсекать от базы клетки, которые
+     раньше были ей доступны (flood в окне ±10 вокруг донжона: без кандидата и
+     с ним; «потерянные» клетки = созданный карман/пробка).
+   Яруси отката (strict → mild → одна canPlace): в тесноте бот построит хуже,
+   но своё — правила не должны превращать экономику в ноль. */
+function botGapOk(pid,type,tx,ty,minGap){
+  if(type==='wall'||type==='gate') return true;   // укрепления плетутся вплотную
+  const fp=BUILD[type].fp;
+  // свободный зазор между прямоугольниками по оси; -1 = проекции пересеклись
+  const gap=(a1,a2,b1,b2)=> a2<b1 ? b1-a2-1 : b2<a1 ? a1-b2-1 : -1;
+  for(const b of G.buildings){
+    if(b.owner!==pid||b.hp<=0) continue;
+    if(b.type==='wall'||b.type==='gate') continue;
+    const gx=gap(tx,tx+fp-1,b.tx,b.tx+b.fp-1);
+    const gy=gap(ty,ty+fp-1,b.ty,b.ty+b.fp-1);
+    // по СТРОГО горизонтальной оси зазор >= minGap, ИЛИ по вертикальной:
+    // иначе два дома «в шахматку» оставляют диагональную щель — юниты в ней встанут
+    if(!(gx>=minGap||gy>=minGap)) return false;
+  }
+  return true;
+}
+function botOpenAround(pid,type,tx,ty){
+  const fp=BUILD[type].fp, free=(x,y)=>tilePassable(x,y,pid);
+  let n=0;
+  for(let dx=-1;dx<=fp;dx++) for(let dy=-1;dy<=fp;dy++){
+    if(dx>=0&&dx<fp&&dy>=0&&dy<fp) continue;       // сам фундамент не считаем
+    if(free(tx+dx,ty+dy)) n++;
+  }
+  return n;
+}
+/* Flood-проверка «не создай карман»: все клетки окна, доступные базе сейчас,
+   обязаны остаться доступными и с кандидатом (кроме самого его фундамента).
+   Допуск 2 клетки — шум у края окна. База уже в тисках (<16 клеток) — не
+   мучить: там лучше строить как попало, чем не строить вовсе. */
+function botNoPocket(pid,type,tx,ty){
+  const k=b0(pid); if(!k) return true;
+  const fp=BUILD[type].fp, W=10;
+  const x0=clamp(k.tx-W,0,MAP), x1=clamp(k.tx+k.fp+W,0,MAP);
+  const y0=clamp(k.ty-W,0,MAP), y1=clamp(k.ty+k.fp+W,0,MAP);
+  if(x1-x0<6||y1-y0<6) return true;
+  const cand=(x,y)=> x>=tx&&x<tx+fp&&y>=ty&&y<ty+fp;
+  let seed=null;
+  for(let r=0;r<=4&&!seed;r++) for(let dx=-r;dx<=r&&!seed;dx++) for(let dy=-r;dy<=r&&!seed;dy++){
+    if(Math.max(Math.abs(dx),Math.abs(dy))!==r) continue;
+    const x=k.tx+k.fp+dx, y=k.ty+k.fp+dy;
+    if(x>=x0&&y>=y0&&x<x1&&y<y1&&!cand(x,y)&&tilePassable(x,y,pid)) seed=[x,y];
+  }
+  if(!seed) return true;
+  const WW=x1-x0, H=y1-y0;
+  const flood=(withCand)=>{
+    const seen=new Uint8Array(WW*H);
+    const st=[seed]; seen[(seed[1]-y0)*WW+(seed[0]-x0)]=1;
+    let n=0;
+    while(st.length){
+      const c=st.pop(); n++;
+      for(const d of [[1,0],[-1,0],[0,1],[0,-1]]){
+        const nx=c[0]+d[0], ny=c[1]+d[1];
+        if(nx<x0||ny<y0||nx>=x1||ny>=y1) continue;
+        const j=(ny-y0)*WW+(nx-x0);
+        if(seen[j]) continue; seen[j]=1;
+        if((withCand&&cand(nx,ny))||!tilePassable(nx,ny,pid)) continue;
+        st.push([nx,ny]);
+      }
+    }
+    return seen;
+  };
+  const a=flood(false), b=flood(true);
+  let base=0, lost=0;
+  for(let i=0;i<a.length;i++){
+    if(!a[i]) continue; base++;
+    if(!b[i]) lost++;      // клетка была достижима и стала недоступна (не под фундаментом — там tilePassable=false и в a тоже)
+  }
+  if(base<16) return true;
+  return lost<=2;
+}
 /* --- поиск места под постройку: спираль вокруг базы --- */
 function botFindSpot(type, maxR){
   const k=b0(botMe()); if(!k) return null;
@@ -99,7 +184,13 @@ function botFindSpot(type, maxR){
     const ang=a/(r*8)*Math.PI*2;
     off.push([Math.round(cx+Math.cos(ang)*r), Math.round(cy+Math.sin(ang)*r)]);
   }
-  for(const [x,y] of off){ if(canPlace(botMe(),type,x,y)) return [x,y]; }
+  const okStrict=s=>canPlace(botMe(),type,s[0],s[1]) && botGapOk(botMe(),type,s[0],s[1],2)
+                  && botOpenAround(botMe(),type,s[0],s[1])>=3 && botNoPocket(botMe(),type,s[0],s[1]);
+  const okMild=s=>canPlace(botMe(),type,s[0],s[1]) && botGapOk(botMe(),type,s[0],s[1],1)
+               && botNoPocket(botMe(),type,s[0],s[1]);
+  for(const s of off){ if(okStrict(s)) return s; }
+  for(const s of off){ if(okMild(s)) return s; }
+  for(const s of off){ if(canPlace(botMe(),type,s[0],s[1])) return s; }   // совсем тесно — строим хотя бы так
   return null;
 }
 /* место для стены — кольцом вокруг донжона */
@@ -107,11 +198,14 @@ function botFindWallSpot(){
   const k=b0(botMe()); if(!k) return null;
   const x0=k.tx-4, x1=k.tx+k.fp+3, y0=k.ty-4, y1=k.ty+k.fp+3;
   const cand=[];
+  // стена плетётся вплотную (цепочка — её смысл), но НЕ обязана запирать:
+  // цепочка без лазейки отрезает от базы целый район — и СВОЮ армию в том
+  // числе (стена непроходна для всех). Поэтому «карманы» проверяем и здесь.
   for(let x=x0;x<=x1;x++) for(let y=y0;y<=y1;y++){
     const ring=(x<=x0+1||x>=x1-1||y<=y0+1||y>=y1-1);
-    if(ring && canPlace(botMe(),'wall',x,y)) cand.push([x,y]);
+    if(ring && canPlace(botMe(),'wall',x,y) && botNoPocket(botMe(),'wall',x,y)) cand.push([x,y]);
   }
-  if(!cand.length) return null;
+  if(!cand.length) return null;   // лазеек не осталось — в ЭТОМ цикле стен не ставим
   return cand[ri(0,cand.length-1)];
 }
 

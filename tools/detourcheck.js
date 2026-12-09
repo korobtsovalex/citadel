@@ -9,9 +9,13 @@ global.document={getElementById:mkEl,createElement:mkEl,querySelectorAll(){retur
 global.Game={sound:null,cam:{x:0,y:0,zoom:1},sel:[]};
 const src=['js/core.js','js/sim.js','js/bot.js'].map(f=>fs.readFileSync(path.join(root,f),'utf8')).join('\n;\n');
 const harness=`
-let map=genMap(); G=makeGame(map);
+// Детерминированная поляна (правило deterministic-sim-tests): genMap + живые
+// боты давали флаг «мечник не доходит» — бот p1 со временем строился в лесной
+// полосе и перекрывал коридор. Плоский луг, фон заглушён, лес задан явно ниже.
+let map=new Uint8Array(MAP*MAP); G=makeGame(map);   // средний MAP=52 по умолчанию
 G.keep0=addBuilding(0,'keep',P0_BASE[0],P0_BASE[1]);
 G.keep1=addBuilding(1,'keep',P1_BASE[0],P1_BASE[1]);
+G.bot.timer=1e9; G.dragonTimer=1e9; G.players[0].peasantTimer=1e9; G.players[1].peasantTimer=1e9;
 let r=[];
 // полоса леса через всю середину: тайлы (26..28, 10..42) = FOREST с запасом
 for(let ty=10;ty<=42;ty++) for(let tx=26;tx<=28;tx++){ G.map[ty*MAP+tx]=TERRAIN.FOREST; G.deposit[ty*MAP+tx]=150; }
@@ -52,6 +56,7 @@ let reached=false;
 for(let i=0;i<6000;i++){ simTick(1/30); const t=pxToTile(sw.x,sw.y); if(Math.abs(t.x-34)<1.6&&Math.abs(t.y-15)<1.6){reached=true;break;} }
 r.push((reached?'PASS':'FAIL:at '+sw.x.toFixed(0)+','+sw.y.toFixed(0))+'  6 unit reaches goal around forest');
 console.log(r.join('\\n'));
+if(r.filter(x=>x.startsWith('FAIL')).length) process.exit(1);
 `;
 try{ vm.runInThisContext(src+'\n;(function(){'+harness+'})()', {filename:'game.js'}); }
 catch(e){ console.error('FATAL', e&&e.stack); process.exit(1); }

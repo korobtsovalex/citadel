@@ -73,6 +73,8 @@ jobs:
           node tools/faminecheck.js
           node tools/duelcheck.js
           node tools/collisioncheck.js
+          node tools/detourcheck.js
+          node tools/densitycheck.js
           node tools/depositstest.js
           node tools/objectivescheck.js
           node tools/rendertest.js

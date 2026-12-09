@@ -1120,8 +1120,13 @@ function beginDeliver(u){
   u.order={kind:'deliver'}; u.path=null; u.needsPath=true;
 }
 function backToJob(u){
-  const o=u._back||(G.buildingsById[u.jobB]?{kind:'work'}:{kind:'idle'});
-  u._back=null; u.order=o; u.workT=0; u.path=null; u.needsPath=true;
+  let o=u._back||(G.buildingsById[u.jobB]?{kind:'work'}:{kind:'idle'});
+  u._back=null;
+  // добыча могла истощиться, пока крестьянин носил партию на сдачу: тайл стал
+  // лугом. Не вооружать приказом на мёртвую клетку (зомби-ордер на тик) — как
+  // в repairBackToJob: цель нежива → собрать работу заново.
+  if(o.kind==='gather' && (G.map[o.ti]!==o.terrain || G.deposit[o.ti]<=0)){ assignWorker(u); return; }
+  u.order=o; u.workT=0; u.path=null; u.needsPath=true;
 }
 // приказ ремонта: крестьяне чинят своё повреждённое здание (ПКМ по нему)
 function issueRepair(units, b){
@@ -1521,6 +1526,30 @@ function peasantTick(u, dt, famine){
       return;
     }
     if(u.needsPath||u.pathTimer<=0||!u.path) ensurePath(u);
+    // A* схлопывает путь в пустой, когда округлённый старт совпал с округлённой
+    // целью (юнит стоит МЕЖДУ центрами тайлов, впритык к лесу): ближайшая
+    // проходимая клетка уже «наша», но её ЦЕНТР ещё вне пиксельного радиуса
+    // добычи (центр ромба леса смещён к зрителю на TH/2). stepAlong с пустым
+    // путём стоит idle → вечный голод у самой кромки. Довести до центра
+    // ближайшей проходимой клетки мишени напрямую (там радиус срабатывает).
+    if(!u.path||!u.path.length){
+      const txi=ti%MAP, tyi=(ti/MAP)|0;
+      let bx=null,by=null,bd=1e18;
+      for(let dx=-1;dx<=1;dx++) for(let dy=-1;dy<=1;dy++){
+        if(!dx&&!dy) continue;
+        const nx=txi+dx, ny=tyi+dy;
+        if(!tilePassable(nx,ny,u.owner)) continue;
+        const np=tileToPx(nx,ny), dd=Math.hypot(np.x-u.x,np.y-u.y);
+        if(dd<bd){bd=dd;bx=nx;by=ny;}
+      }
+      if(bx!=null){
+        const np=tileToPx(bx,by), ddx=np.x-u.x, ddy=np.y-u.y, dist=Math.hypot(ddx,ddy);
+        const st=speed*TILEPX*dt;
+        if(dist<=st||dist<0.5){ const pp=tileToPx(bx,by); u.x=pp.x; u.y=pp.y; }
+        else { u.x+=ddx/dist*st; u.y+=ddy/dist*st; u.anim='walk'; if(Math.abs(ddx)>2) u.facing=ddx<0?-1:1; }
+        return;
+      }
+    }
     stepAlong(u,dt,speed); return;
   }
   // ------- ждём, пока не построят шахту (камень/железо без рудника не сдать) -------
